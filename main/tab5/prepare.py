@@ -91,6 +91,32 @@ renderer = replace_once(renderer, "TLN_Init(SCREEN_WIDTH, SCREEN_HEIGHT, 4, 128,
                         "if (!TLN_Init(tab5hd::width, tab5hd::height, 4, 128, 0)) std::abort();\n"
                         "    tab5InitBlend565();\n    tab5ActiveSprites = 0;")
 renderer = 'extern "C" void tab5InitBlend565();\nstatic int tab5ActiveSprites;\n' + renderer
+renderer = '#include "Object.h"\n' + renderer
+start = renderer.index("void deinitialize() {")
+end = renderer.index("\nvoid toggleBG", start)
+renderer = renderer[:start] + """void deinitialize() {
+    shutdownMultiplayer();
+    TLN_Deinit();
+
+    // The Tab5 renderer owns these assets. Tilemaps, tilesets and sprites
+    // share the objects they reference.
+    for (auto& tilemap : tilemaps) {
+        ObjectOwner(tilemap) = false;
+        TLN_DeleteTilemap(tilemap);
+    }
+    for (auto& tileset : tilesets) {
+        ObjectOwner(tileset) = false;
+        TLN_DeleteTileset(tileset);
+    }
+    ObjectOwner(spriteset) = false;
+    TLN_DeleteSpriteset(spriteset);
+    ObjectOwner(spriteBitmap) = false;
+    TLN_DeleteBitmap(spriteBitmap);
+    for (auto& palette : palettes)
+        TLN_DeletePalette(palette);
+}
+
+""" + renderer[end:]
 renderer = replace_once(renderer, "    TLN_SetRenderTarget(framebuffer, 4 * SCREEN_WIDTH);\n", "")
 renderer = replace_once(renderer, "TLN_CreateTileset(512, 8, 8,",
                         "TLN_CreateTileset(512, tab5hd::tile, tab5hd::tile,")

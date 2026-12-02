@@ -1,0 +1,371 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "platform.hpp"
+#include "def.h"
+#include "options.hpp"
+#include "scene.hpp"
+#include "sceneAudio.hpp"
+#include "sceneColorEditor.hpp"
+#include "sceneControls.hpp"
+#include "sceneGameplay.hpp"
+#include "sceneGraphics.hpp"
+#include "sceneHandling.hpp"
+#include "sceneModes.hpp"
+#include "sceneSaving.hpp"
+#include "sceneStats.hpp"
+#include "skinEditor.hpp"
+#include "font1tiles_bin.h"
+#include "tab5_dot_font_bin.h"
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <string_view>
+
+namespace {
+std::string_view test, target;
+int frame;
+int firstGameFrame = -1;
+int reachedMenu = -1;
+int pauseFrame = -1;
+int pausedTimer;
+int resumeFrame = -1;
+bool requestedPause;
+bool passed;
+bool leavingOptions;
+int savedPreferences;
+uint32_t keys, previousKeys;
+int brightness = 60, volume = 70;
+bool dotFont = true;
+std::array<uint32_t, tab5hd::width * tab5hd::height> pixels;
+
+void expect(bool condition, const char* message)
+{
+    if (condition) return;
+    std::fprintf(stderr, "%.*s %.*s, frame %d: %s\n", int(test.size()), test.data(),
+                 int(target.size()), target.data() ? target.data() : "", frame, message);
+    std::exit(1);
+}
+
+uint64_t videoHash()
+{
+    uint64_t hash = 14695981039346656037ull;
+    for (uint32_t pixel : pixels) {
+        hash ^= pixel & 0xffff;
+        hash *= 1099511628211ull;
+    }
+    return hash;
+}
+
+bool mainMenuTarget()
+{
+    return target == "Stats" || target == "Links" || target == "Skin Editor" ||
+           target == "Color Editor" || target == "Credits";
+}
+
+bool selectedScreen()
+{
+    if (!scene) return false;
+    if (target == "Stats") return dynamic_cast<StatScene*>(scene);
+    if (target == "Links") return dynamic_cast<LinksScene*>(scene);
+    if (target == "Skin Editor") return dynamic_cast<EditorScene*>(scene);
+    if (target == "Color Editor") return dynamic_cast<ColorSelectorScene*>(scene);
+    if (target == "Credits") return dynamic_cast<CreditsScene*>(scene);
+    if (target == "Tab5") return dynamic_cast<Tab5OptionsScene*>(scene);
+    if (target == "Graphics") return dynamic_cast<GraphicsScene*>(scene);
+    if (target == "Audio") return dynamic_cast<AudioOptionScene*>(scene);
+    if (target == "Controls") return dynamic_cast<ControlOptionScene*>(scene);
+    if (target == "Handling") return dynamic_cast<HandlingOptionScene*>(scene);
+    if (target == "Gameplay") return dynamic_cast<GameplayOptionScene*>(scene);
+    if (target == "Saving") return dynamic_cast<SavingOptionScene*>(scene);
+    return false;
+}
+
+uint32_t selectOption(const SimpleListScene& list, std::string_view option)
+{
+    const auto found = std::find(list.optionList.begin(), list.optionList.end(), option);
+    expect(found != list.optionList.end(), "expected menu option");
+    const int index = std::distance(list.optionList.begin(), found);
+    if (list.selection == index) return KEY_CONFIRM;
+    return list.selection > index ? KEY_UP : KEY_DOWN;
+}
+
+uint32_t scriptedKeys()
+{
+    if (test == "attract" || test == "demo_off") return 0;
+    if (const auto* menu = dynamic_cast<MainMenuScene*>(scene)) {
+        if (test == "options") return selectOption(*menu, "Settings");
+        if (test == "quit") return selectOption(*menu, "Quit");
+        if (test == "menu") return selectOption(*menu, mainMenuTarget() ? target : "Settings");
+        return selectOption(*menu, "Play");
+    }
+    if (const auto* menu = dynamic_cast<ModeListScene*>(scene))
+        return selectOption(*menu, test == "pause" ? "Marathon" : target);
+    if (selectedScreen()) return 0;
+    if (auto* menu = dynamic_cast<Tab5OptionsScene*>(scene)) {
+        if (menu->selection == 0) return brightness == 60 ? KEY_RIGHT : KEY_DOWN;
+        if (menu->selection == 1) return volume == 70 ? KEY_RIGHT : KEY_DOWN;
+        if (dotFont) return KEY_RIGHT;
+        leavingOptions = true;
+        return KEY_B;
+    }
+    if (const auto* menu = dynamic_cast<SettingsScene*>(scene))
+        return leavingOptions ? 0 : selectOption(*menu, test == "options" ? "Tab5" : target);
+
+    if (dynamic_cast<TitleScene*>(scene) || dynamic_cast<PlayOptionScene*>(scene))
+        return KEY_CONFIRM;
+    if (!dynamic_cast<GameScene*>(scene) || game->inGameTimer < 12) return 0;
+    if (test == "pause") {
+        if (!requestedPause) {
+            requestedPause = true;
+            return KEY_START;
+        }
+        if (paused && pauseFrame >= 0 && frame > pauseFrame + 30) return KEY_CONFIRM;
+        return 0;
+    }
+    // A held soft drop plus intermittent locks exercises Classic as well
+    // as modes with hard drop.
+    constexpr uint32_t actions[]{KEY_DOWN, KEY_A, KEY_DOWN, KEY_L, KEY_DOWN, KEY_UP, KEY_DOWN, KEY_DOWN};
+    return actions[(frame / 8) % std::size(actions)];
+}
+
+void rules()
+{
+    using namespace BlockEngine;
+    static Save defaults{};
+    savefile = &defaults;
+    randSetSeed(12345);
+    randSetSeed2(12345);
+    Game sprint(SPRINT, 12345, false);
+    game = &sprint;
+    sprint.setRandomizer(BAG_7);
+    sprint.queue.clear();
+    sprint.queue.push_back(PIECE_T);
+    sprint.queue.push_back(PIECE_I);
+    sprint.next();
+    expect(sprint.pawn.current == PIECE_T, "controlled spawn");
+    const int spawnX = sprint.pawn.x;
+    sprint.keyLeft(1);
+    expect(sprint.pawn.x == spawnX - 1, "initial movement on press");
+    for (int i = 0; i < 12; ++i) sprint.update();
+    expect(sprint.pawn.x < spawnX - 1, "DAS and ARR repeat");
+    sprint.keyLeft(0);
+    const int releasedX = sprint.pawn.x;
+    for (int i = 0; i < 8; ++i) sprint.update();
+    expect(sprint.pawn.x == releasedX, "release stops DAS");
+    sprint.rotateCW(1);
+    expect(sprint.pawn.rotation == 1, "clockwise rotation");
+    sprint.rotateCW(0);
+    sprint.rotateCCW(1);
+    expect(sprint.pawn.rotation == 0, "counterclockwise rotation");
+    sprint.rotateCCW(0);
+    sprint.hold(1);
+    expect(sprint.held == PIECE_T && sprint.pawn.current == PIECE_I, "hold advances the queue");
+    sprint.hold(0);
+    sprint.hold(1);
+    expect(sprint.pawn.current == PIECE_I && sprint.statTracker.holds == 1, "one hold per piece");
+
+    Game clear(SPRINT, 12345, false);
+    game = &clear;
+    clear.setRandomizer(BAG_7);
+    clear.setGoal(1);
+    clear.queue.clear();
+    clear.queue.push_back(PIECE_I);
+    clear.next();
+    const int bottom = clear.lengthY - 1;
+    for (int x = 0; x < clear.lengthX; ++x) {
+        if (x >= clear.pawn.x && x < clear.pawn.x + 4) continue;
+        clear.board[bottom][x] = 1;
+        clear.bitboard[bottom] |= 1 << x;
+        clear.columnHeights[x] = 1;
+    }
+    clear.stackHeight = bottom;
+    clear.pawn.lowest = clear.lowest();
+    clear.hardDrop();
+    expect(clear.linesCleared == 1 && clear.score > 0, "hard-drop line clear and scoring");
+    clear.removeClearLock();
+    clear.update();
+    expect(clear.won, "Sprint victory after the line clear");
+
+    for (const auto mode : {ULTRA, BLITZ}) {
+        Game timed(mode, 12345, false);
+        game = &timed;
+        timed.setGoal(600);
+        timed.setRandomizer(BAG_7);
+        timed.next();
+        timed.timer = 599;
+        timed.update();
+        expect(!timed.won, "timed mode remains active at the time limit");
+        timed.update();
+        expect(timed.won, "timed mode reaches its end condition");
+    }
+
+    Game zone(MARATHON, 42, false);
+    zone.zoneCharge = 32;
+    zone.activateZone(1);
+    expect(zone.zoneTimer > 0 && zone.zoneCharge == 0, "Zone activation");
+
+    Game bag(SPRINT, 12345, false);
+    game = &bag;
+    bag.setRandomizer(BAG_7);
+    int pieces = 0;
+    for (int i = 0; i < 7; ++i) {
+        bag.next();
+        pieces |= 1 << bag.pawn.current;
+    }
+    expect(pieces == 127, "first seven-bag contains every tetromino");
+    game = nullptr;
+}
+
+void checkFrame()
+{
+    if (test == "demo_off") {
+        if (scene || frame >= 720)
+            expect(dynamic_cast<TitleScene*>(scene), "title remains active when attract mode is disabled");
+        if (frame == 720) passed = true;
+        return;
+    }
+    if (test == "attract") {
+        if (frame == 220) expect(videoHash() == 0x574d4946bb3ddb37ull, "title RGB565 regression");
+        if (frame == 1500) expect(demo && videoHash() == 0xf6fab2d2e07513ffull, "demo RGB565 regression");
+        if (frame == 1610) expect(videoHash() == 0x7e6e59d1cb5d6d08ull, "Zone mosaic RGB565 regression");
+        if (frame == 2232) expect(videoHash() == 0x28f885c163d7e54aull, "second Zone mosaic RGB565 regression");
+        if (frame == 2300) passed = true;
+        return;
+    }
+    if (test == "options") {
+        if (leavingOptions && dynamic_cast<SettingsScene*>(scene)) {
+            expect(brightness == 65 && volume == 80 && !dotFont, "Tab5 controls applied");
+            expect(savedPreferences > 0, "settings requested persistence on exit");
+            passed = true;
+        }
+        return;
+    }
+    if (test == "menu") {
+        if (!selectedScreen()) return;
+        if (reachedMenu < 0) reachedMenu = frame;
+        if (frame >= reachedMenu + 30) {
+            expect(std::any_of(pixels.begin(), pixels.end(), [](auto pixel) { return pixel & 0xffff; }),
+                   "target menu rendered visible pixels");
+            passed = true;
+        }
+        return;
+    }
+    if (!dynamic_cast<GameScene*>(scene)) return;
+    if (firstGameFrame < 0) firstGameFrame = frame;
+    if (test == "pause") {
+        if (requestedPause && paused && pauseFrame < 0) {
+            pauseFrame = frame;
+            pausedTimer = game->inGameTimer;
+        }
+        if (pauseFrame >= 0 && paused) expect(game->inGameTimer == pausedTimer, "game clock stopped on pause");
+        if (pauseFrame >= 0 && !paused && resumeFrame < 0) resumeFrame = frame;
+        if (resumeFrame >= 0 && frame > resumeFrame + 200) {
+            expect(game->inGameTimer > pausedTimer, "game clock resumed");
+            passed = true;
+        }
+        return;
+    }
+    if (frame > firstGameFrame + 400) {
+        const auto mode = target == "CPU Battle" ? std::string_view("Battle") : target;
+        expect(previousGameOptions && modeToString(previousGameOptions->mode) == mode,
+               "menu launched the selected ruleset");
+        expect(!demo && game->timer > 0 && game->pieceCounter > 0, "player started and placed pieces");
+        passed = true;
+    }
+}
+}
+
+int tab5Brightness() { return brightness; }
+void tab5SetBrightness(int level) { brightness = level; }
+int tab5Volume() { return volume; }
+void tab5SetVolume(int level) { volume = level; }
+bool tab5DotFont() { return dotFont; }
+const u8* tab5FontTiles() { return dotFont ? tab5_dot_font_bin : font1tiles_bin; }
+void tab5SetDotFont(bool enabled) { dotFont = enabled; loadTiles(2, 1, tab5FontTiles(), font1tiles_bin_size / 32); }
+void tab5SavePreferences() { ++savedPreferences; }
+int tab5DemoDelayFrames() { return test == "attract" ? 600 : 0; }
+int tab5DemoSoundLevel() { return 100; }
+int tab5GamepadRate() { return -1; }
+int tab5GamepadBattery() { return -1; }
+void tab5RenderStart() {}
+
+float fps = 60;
+int batteryPercentage = -1;
+bool charging = false;
+int rowStart = 0, rowEnd = tab5hd::height;
+ShaderStatus shaderStatus = ShaderStatus::NO_GL;
+std::map<int, std::string> keyToString{
+    {KEY_LEFT,"Left"}, {KEY_RIGHT,"Right"}, {KEY_DOWN,"Down"}, {KEY_UP,"Up"},
+    {KEY_A,"X"}, {KEY_B,"Z"}, {KEY_R,"C"}, {KEY_L,"S"}, {KEY_CONFIRM,"Enter"},
+    {KEY_START,"Escape"}, {KEY_180,"A"}, {UNBOUND,"Unbound"}};
+Songs songs;
+int currentMenu = 0, currentlyPlayingSong = -1;
+int getNextSong(int, int) { return -1; }
+void setMusicTempo(int) {}
+void setMusicVolume(int) {}
+void startSong(int, bool) {}
+void stopSong() {}
+void pauseSong() {}
+void resumeSong() {}
+std::string getSongName(int) { return {}; }
+void playSong(int, int) {}
+void playSongRandom(int) {}
+void playNextSong() {}
+std::string getDisplayTrackName(int) { return {}; }
+void toggleSong(int, int, bool) {}
+bool getSongState(int, int) { return false; }
+void checkSongs() { savefile->settings.volume = 0; }
+void stopMusic() {}
+void sfx(int) {}
+void sfxRate(int, float) {}
+void windowInit() {}
+bool closed() { return frame < 3000 && !passed; }
+void quit()
+{
+    if (test == "quit") passed = true;
+    else frame = 3000;
+}
+void refreshWindowSize() {}
+void toggleRendering(bool) {}
+void initRumble() {}
+void rumbleOutput(uint16_t) {}
+void rumbleStop() {}
+void loadSavefile() { savefile = new Save{}; }
+void saveSavefile() {}
+std::string getSavefilePath() { return {}; }
+
+void key_poll()
+{
+    previousKeys = keys;
+    keys = frame % 8 == 0 ? scriptedKeys() : 0;
+}
+uint32_t keys_raw() { return keys; }
+uint32_t key_hit(uint32_t mask) { return keys & ~previousKeys & mask; }
+uint32_t key_released(uint32_t mask) { return previousKeys & ~keys & mask; }
+uint32_t key_is_down(uint32_t mask) { return keys & mask; }
+uint32_t key_first() { return keys; }
+
+extern "C" uint32_t* tab5VideoLine(int line) { return pixels.data() + line * tab5hd::width; }
+extern "C" void tab5VideoLineReady(int) {}
+void tab5WaitTick()
+{
+    ++frame;
+    TLN_UpdateFrame(0);
+    checkFrame();
+}
+
+int main(int argc, char** argv)
+{
+    if (argc < 2) return 2;
+    test = argv[1];
+    if (argc == 3) target = argv[2];
+    if (test == "rules") {
+        rules();
+        return 0;
+    }
+    const int result = apotrisMain();
+    expect(result == 0 && passed, "timed out before the expected result");
+    return 0;
+}

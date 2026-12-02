@@ -72,6 +72,10 @@ Activate ESP-IDF 5.5.6, then run `idf.py build`. The first configure fetches the
 
 The Tab5 build includes the upstream offline modes. Network multiplayer, rumble, and desktop shaders require platform support beyond this build. The native save is stored as `Apotris.sav` on the microSD.
 
+## Testing
+
+Run the host suite to exercise every offline mode, menus, gameplay rules, RGB565 rendering, HID reports, Soft DIP, and battery logic. The serial audit checks real Tab5 logs for timing failures, resets, and missed scans. [Test commands and hardware coverage](docs/testing.md)
+
 ## Sources and license
 
 - Apotris 4.2.0 by akouzoukos and contributors is licensed under AGPLv3. The source pins and Tab5 adaptations are in [upstream.cmake](main/tab5/upstream.cmake) and [prepare.py](main/tab5/prepare.py). [Upstream source and notices](https://gitea.com/akouzoukos/apotris/src/commit/c0b7d1a5ca7475a429666632807d1e471b8d144b)
