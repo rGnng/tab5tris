@@ -56,15 +56,17 @@ bool flipLandscape;
 tab5tris::SoftDipSettings softDip;
 constexpr int hudTop = 8;
 constexpr int hudHeight = 50;
-constexpr int batteryLeft = 16;
-constexpr int batteryWidth = 128;
-constexpr int inputRight = tab5tris::screenWidth - 16;
-constexpr int inputWidth = 340;
-constexpr int inputLeft = inputRight - inputWidth;
+constexpr int statusLeft = 16;
 constexpr int iconPitch = 3;
 constexpr int iconWidth = 16 * iconPitch;
 constexpr int iconGap = 8;
 constexpr int hudFontScale = 2;
+constexpr int hudGlyphWidth = 8 * hudFontScale;
+constexpr int batteryWidth = iconWidth + iconGap + 4 * hudGlyphWidth + iconGap;
+constexpr int statusWidth = batteryWidth + 2 * iconWidth + iconGap;
+constexpr int fpsRight = tab5tris::screenWidth - 16;
+constexpr int fpsWidth = 16 * hudGlyphWidth;
+constexpr int fpsLeft = fpsRight - fpsWidth;
 constexpr int lowBatteryPercent = 20;
 struct HudStatus {
     tab5tris::BatteryReading battery;
@@ -478,20 +480,20 @@ size_t copyDirtyBand(int band, tab5tris::Pixel* dmaTarget)
     return copied;
 }
 
-bool sameBattery(const HudStatus& a, const HudStatus& b)
+bool sameStatus(const HudStatus& a, const HudStatus& b)
 {
-    return a.battery.percent == b.battery.percent && a.battery.state == b.battery.state && a.font == b.font;
+    return a.battery.percent == b.battery.percent && a.battery.state == b.battery.state &&
+           a.usb.keyboard == b.usb.keyboard && a.usb.gamepad == b.usb.gamepad && a.font == b.font;
 }
 
-bool sameInputs(const HudStatus& a, const HudStatus& b)
+bool sameFps(const HudStatus& a, const HudStatus& b)
 {
-    return a.usb.keyboard == b.usb.keyboard && a.usb.gamepad == b.usb.gamepad &&
-           a.fpsTenths == b.fpsTenths && a.panelTenths == b.panelTenths && a.font == b.font;
+    return a.fpsTenths == b.fpsTenths && a.panelTenths == b.panelTenths && a.font == b.font;
 }
 
-bool showInputs(const HudStatus& status)
+bool showStatus(const HudStatus& status)
 {
-    return status.usb.keyboard || status.usb.gamepad || status.panelTenths >= 0;
+    return status.battery.percent >= 0 || status.usb.keyboard || status.usb.gamepad;
 }
 
 void restoreHud(int back, int left, int width)
@@ -536,10 +538,10 @@ void renderFrame()
     const auto scanout = display->scanout();
     sampleHud(scanout, dynamic_cast<MainMenuScene*>(scene) != nullptr, playing);
     const auto back = display->backBufferIndex();
-    if (drawnHud[back].battery.percent >= 0 && !sameBattery(hud, drawnHud[back]))
-        restoreHud(back, batteryLeft, batteryWidth);
-    if (showInputs(drawnHud[back]) && !sameInputs(hud, drawnHud[back]))
-        restoreHud(back, inputLeft, inputWidth);
+    if (showStatus(drawnHud[back]) && !sameStatus(hud, drawnHud[back]))
+        restoreHud(back, statusLeft, statusWidth);
+    if (drawnHud[back].panelTenths >= 0 && !sameFps(hud, drawnHud[back]))
+        restoreHud(back, fpsLeft, fpsWidth);
     publishedBands.store(0, std::memory_order_relaxed);
     transferPending.store(true, std::memory_order_release);
 #ifdef CONFIG_TAB5TRIS_DEBUG_FPS
@@ -643,7 +645,7 @@ void hudText(tab5tris::Canvas& canvas, int left, std::string_view text)
                 }
             }
         }
-        left += 8 * hudFontScale;
+        left += hudGlyphWidth;
     }
 }
 
@@ -662,51 +664,54 @@ void hudIcon(tab5tris::Canvas& canvas, int left, const tab5tris::statusIcons::Ic
     }
 }
 
-bool drawBatteryOverlay(int first, int end, const HudStatus& previous)
+void drawBattery(tab5tris::Canvas& canvas)
 {
     using namespace tab5tris;
     using namespace statusIcons;
     const int level = hud.battery.percent;
-    if (level < 0 || (sameBattery(hud, previous) && !dirtyAt(first, end, batteryLeft, batteryWidth)))
-        return false;
-
     const bool charging = hud.battery.state == BatteryState::Charging;
     const auto& icon = charging ? batteryCharging : level >= 75 ? batteryFull : level >= 25 ? batteryHalf : batteryLow;
-    auto& canvas = display->canvas();
     const auto color = charging ? rgb(135, 240, 188) : level <= lowBatteryPercent ? rgb(255, 178, 123) : hudInk;
-    hudIcon(canvas, batteryLeft, icon, color);
+    hudIcon(canvas, statusLeft, icon, color);
     char percent[16];
     std::snprintf(percent, sizeof(percent), "%d%%", level);
-    hudText(canvas, batteryLeft + iconWidth + iconGap, percent);
-    return true;
+    hudText(canvas, statusLeft + iconWidth + iconGap, percent);
 }
 
-bool drawInputOverlay(int first, int end, const HudStatus& previous)
+bool drawStatusOverlay(int first, int end, const HudStatus& previous)
 {
-    if (!showInputs(hud) || (sameInputs(hud, previous) && !dirtyAt(first, end, inputLeft, inputWidth)))
+    if (!showStatus(hud) || (sameStatus(hud, previous) && !dirtyAt(first, end, statusLeft, statusWidth)))
         return false;
 
     using namespace tab5tris::statusIcons;
     auto& canvas = display->canvas();
-    int right = inputRight;
-    if (hud.usb.gamepad) {
-        hudIcon(canvas, right - iconWidth, gamepad, hudInk);
-        right -= iconWidth + iconGap;
+    int left = statusLeft;
+    if (hud.battery.percent >= 0) {
+        drawBattery(canvas);
+        left += batteryWidth;
     }
     if (hud.usb.keyboard) {
-        hudIcon(canvas, right - iconWidth, keyboard, hudInk);
-        right -= iconWidth + iconGap;
+        hudIcon(canvas, left, keyboard, hudInk);
+        left += iconWidth + iconGap;
     }
-    if (hud.panelTenths >= 0) {
-        char text[24];
-        if (hud.fpsTenths < 0)
-            std::snprintf(text, sizeof(text), "--.- FPS");
-        else
-            std::snprintf(text, sizeof(text), "%d.%d/%d.%d FPS",
-                          hud.fpsTenths / 10, hud.fpsTenths % 10, hud.panelTenths / 10, hud.panelTenths % 10);
-        const int width = std::strlen(text) * 8 * hudFontScale;
-        hudText(canvas, right - width, text);
-    }
+    if (hud.usb.gamepad)
+        hudIcon(canvas, left, gamepad, hudInk);
+    return true;
+}
+
+bool drawFpsOverlay(int first, int end, const HudStatus& previous)
+{
+    if (hud.panelTenths < 0 || (sameFps(hud, previous) && !dirtyAt(first, end, fpsLeft, fpsWidth)))
+        return false;
+
+    char text[32];
+    const int length = hud.fpsTenths < 0 ? std::snprintf(text, sizeof(text), "--.- FPS") :
+        std::snprintf(text, sizeof(text), "%d.%d/%d.%d FPS",
+                      hud.fpsTenths / 10, hud.fpsTenths % 10, hud.panelTenths / 10, hud.panelTenths % 10);
+    const int width = length * hudGlyphWidth;
+    if (width <= 0 || width > fpsWidth)
+        return false;
+    hudText(display->canvas(), fpsRight - width, text);
     return true;
 }
 
@@ -739,11 +744,11 @@ void displayWorker(void*)
         auto& previous = drawnHud[display->backBufferIndex()];
         // Flush the two HUD regions independently when DMA owns the scene.
         if (dmaTarget) canvas.resetDirty();
-        if (drawBatteryOverlay(first, end, previous) && dmaTarget) {
+        if (drawStatusOverlay(first, end, previous) && dmaTarget) {
             scanoutCopy.flushOverlay(dmaTarget, canvas.firstColumn(), canvas.endColumn());
             canvas.resetDirty();
         }
-        if (drawInputOverlay(first, end, previous) && dmaTarget) {
+        if (drawFpsOverlay(first, end, previous) && dmaTarget) {
             scanoutCopy.flushOverlay(dmaTarget, canvas.firstColumn(), canvas.endColumn());
             canvas.resetDirty();
         }
