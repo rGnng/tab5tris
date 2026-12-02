@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "keyboard_hid.hpp"
 
-#include "game.hpp"
+#include "keys.hpp"
+#include "gamepad_hid.hpp"
 
 namespace tab5tris {
 namespace {
@@ -11,13 +12,17 @@ uint16_t keyForUsage(uint32_t usage)
         case 0x50: return Left;
         case 0x4f: return Right;
         case 0x51: return Down;
-        case 0x52: case 0x1b: return RotateClockwise;
+        case 0x52: return Up;
+        case 0x1b: return RotateClockwise;
         case 0x1d: return RotateAnticlockwise;
         case 0x2c: return Drop;
         case 0x06: return Hold;
         case 0x28: case 0x58: return Play;
         case 0x29: return Pause;
         case 0x15: return Reset;
+        case 0x04: return Rotate180;
+        case 0x16: return Zone;
+        case 0x2b: return Select;
         default: return 0;
     }
 }
@@ -27,6 +32,8 @@ struct Global {
     uint32_t width = 0;
     uint32_t count = 0;
     uint8_t reportId = 0;
+    int32_t minimum = 0;
+    int32_t maximum = 0;
 };
 
 struct Local {
@@ -46,9 +53,29 @@ uint32_t bits(const uint8_t* data, uint32_t offset, unsigned width)
     }
     return value;
 }
+int32_t signedValue(uint32_t value, unsigned width)
+{
+    if (width == 0 || width >= 32) return static_cast<int32_t>(value);
+    const uint32_t sign = 1U << (width - 1);
+    return static_cast<int32_t>((value ^ sign) - sign);
 }
 
-KeyboardLayout parseKeyboard(const uint8_t* descriptor, size_t size)
+uint16_t buttonKey(unsigned usage, bool extended = false)
+{
+    constexpr uint16_t buttons[] = {
+        RotateClockwise, RotateAnticlockwise, Play, Rotate180, Zone, Hold, Select, Pause,
+    };
+    if (extended) {
+        if (usage == 7) return Zone;
+        if (usage == 8) return Hold;
+        if (usage == 9) return Select;
+        if (usage == 10) return Pause;
+    }
+    return usage >= 1 && usage <= std::size(buttons) ? buttons[usage - 1] : 0;
+}
+}
+
+static KeyboardLayout parseDescriptor(const uint8_t* descriptor, size_t size, GamepadLayout* pad, bool* complete = nullptr)
 {
     KeyboardLayout result;
     if (!descriptor) {
@@ -61,6 +88,7 @@ KeyboardLayout parseKeyboard(const uint8_t* descriptor, size_t size)
     std::array<uint16_t, 256> offsets{};
     unsigned depth = 0;
     unsigned keyboardDepth = 0;
+    unsigned padDepth = 0;
     constexpr uint32_t maxReportBits = 1024;
 
     for (size_t offset = 0; offset < size;) {
@@ -84,6 +112,8 @@ KeyboardLayout parseKeyboard(const uint8_t* descriptor, size_t size)
 
         switch (item & 0xfc) {
             case 0x04: global.page = value; break;
+            case 0x14: global.minimum = signedValue(value, bytes * 8); break;
+            case 0x24: global.maximum = global.minimum < 0 ? signedValue(value, bytes * 8) : static_cast<int32_t>(value); break;
             case 0x74: global.width = value; break;
             case 0x94: global.count = value; break;
             case 0x84:
@@ -118,6 +148,8 @@ KeyboardLayout parseKeyboard(const uint8_t* descriptor, size_t size)
                     (local.usages[0] == 6 || local.usages[0] == 7)) {
                     keyboardDepth = depth;
                 }
+                if (value == 1 && global.page == 1 && local.count > 0 &&
+                    (local.usages[0] == 4 || local.usages[0] == 5)) padDepth = depth;
                 break;
             case 0xc0:
                 if (!depth) {
@@ -126,6 +158,7 @@ KeyboardLayout parseKeyboard(const uint8_t* descriptor, size_t size)
                 if (depth == keyboardDepth) {
                     keyboardDepth = 0;
                 }
+                if (depth == padDepth) padDepth = 0;
                 --depth;
                 break;
             case 0x80: {
@@ -162,6 +195,24 @@ KeyboardLayout parseKeyboard(const uint8_t* descriptor, size_t size)
                         }
                     }
                 }
+                if (pad && padDepth && (value & 3) == 2 && global.width && global.width <= 16) {
+                    for (unsigned i = 0; i < global.count; ++i) {
+                        uint32_t usage = i < local.count ? local.usages[i] :
+                            (local.range && local.first <= local.last && i <= local.last - local.first ?
+                             local.first + i : 0);
+                        if (usage <= 0xffff) usage |= global.page << 16;
+                        const bool supported =
+                            (usage >= 0x90001 && usage <= 0x9000a) ||
+                            usage == 0x10030 || usage == 0x10031 || usage == 0x10039 ||
+                            (usage >= 0x10090 && usage <= 0x10093) || usage == 0x60020;
+                        if (usage == 0x9000a) pad->extendedButtons = true;
+                        if (!supported || pad->size == pad->fields.size()) continue;
+                        pad->fields[pad->size++] = {
+                            static_cast<uint16_t>(start + i * global.width), static_cast<uint8_t>(global.width),
+                            global.reportId, usage, global.minimum, global.maximum,
+                        };
+                    }
+                }
                 start += global.width * global.count;
                 break;
             }
@@ -171,7 +222,66 @@ KeyboardLayout parseKeyboard(const uint8_t* descriptor, size_t size)
             local = {};
         }
     }
+    if (complete) *complete = depth == 0 && stackDepth == 0;
     return depth == 0 ? result : KeyboardLayout{};
+}
+
+KeyboardLayout parseKeyboard(const uint8_t* descriptor, size_t size)
+{
+    return parseDescriptor(descriptor, size, nullptr);
+}
+
+GamepadLayout parseGamepad(const uint8_t* descriptor, size_t size)
+{
+    GamepadLayout pad;
+    bool complete = false;
+    pad.reportIds = parseDescriptor(descriptor, size, &pad, &complete).reportIds;
+    return complete ? pad : GamepadLayout{};
+}
+
+bool GamepadLayout::decode(const uint8_t* data, size_t length, uint8_t& id, uint16_t& keys, int& battery) const
+{
+    if (!length) return false;
+    id = reportIds ? *data++ : 0;
+    length -= reportIds;
+    keys = 0;
+    battery = -1;
+    bool matched = false;
+    for (size_t i = 0; i < size; ++i) {
+        const auto& field = fields[i];
+        if (field.report != id) continue;
+        if (field.offset + field.width > length * 8) return false;
+        matched = true;
+        const uint32_t raw = bits(data, field.offset, field.width);
+        const int32_t value = field.minimum < 0 ? signedValue(raw, field.width) : raw;
+        const int64_t span = int64_t(field.maximum) - field.minimum;
+        if (field.usage >> 16 == 9 && value) keys |= buttonKey(field.usage & 0xffff, extendedButtons);
+        switch (field.usage) {
+        case 0x10039: {
+            constexpr uint16_t direction[] = {Up, Up | Right, Right, Down | Right,
+                                              Down, Down | Left, Left, Up | Left};
+            const uint64_t hat = int64_t(value) - field.minimum;
+            if (hat < std::size(direction) && value <= field.maximum) keys |= direction[hat];
+            break;
+        }
+        case 0x10030:
+        case 0x10031:
+            if (span > 0 && value < field.minimum + span / 4)
+                keys |= field.usage == 0x10030 ? Left : Up;
+            if (span > 0 && value > field.maximum - span / 4)
+                keys |= field.usage == 0x10030 ? Right : Down;
+            break;
+        case 0x10090: if (value) keys |= Up; break;
+        case 0x10091: if (value) keys |= Down; break;
+        case 0x10092: if (value) keys |= Right; break;
+        case 0x10093: if (value) keys |= Left; break;
+        case 0x60020:
+            if (span > 0 && value >= field.minimum && value <= field.maximum)
+                battery = (int64_t(value) - field.minimum) * 100 / span;
+            break;
+        }
+    }
+    return matched;
 }
 
 bool KeyboardLayout::decode(const uint8_t* data, size_t length, uint8_t& id, uint16_t& held) const

@@ -7,6 +7,7 @@
 #include "bsp/m5stack_tab5.h"
 #include "esp_log.h"
 #include "keyboard_hid.hpp"
+#include "gamepad_hid.hpp"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
@@ -22,6 +23,8 @@ constexpr unsigned usbAPort = 0;
 QueueHandle_t connectedInterfaces;
 portMUX_TYPE readingLock = portMUX_INITIALIZER_UNLOCKED;
 GamepadReading reading;
+GamepadLayout gamepadLayout;
+std::array<uint16_t, 256> gamepadReportStates{};
 hid_host_device_handle_t active;
 KeyboardReading keyboard;
 hid_host_device_handle_t activeKeyboard;
@@ -93,50 +96,6 @@ void keyboardEvent(hid_host_device_handle_t handle, hid_host_interface_event_t e
     }
 }
 
-bool gamepadDescriptor(const uint8_t* desc, size_t length)
-{
-    uint32_t page = 0;
-    uint32_t usage = 0;
-    for (size_t offset = 0; offset < length;) {
-        const uint8_t item = desc[offset++];
-        if (item == 0xfe) {
-            if (length - offset < 2 || desc[offset] > length - offset - 2) {
-                return false;
-            }
-            offset += 2 + desc[offset];
-            continue;
-        }
-        const unsigned field = item & 3;
-        const size_t bytes = field == 3 ? 4 : field;
-        if (bytes > length - offset) {
-            return false;
-        }
-        uint32_t value = 0;
-        for (size_t i = 0; i < bytes; ++i) {
-            value |= uint32_t(desc[offset++]) << (8 * i);
-        }
-        switch (item & 0xfc) {
-            case 0x04: page = value; break;
-            case 0x08: usage = value; break;
-            case 0xa0: {
-                const uint32_t usagePage = usage > 0xffff ? usage >> 16 : page;
-                const uint32_t id = usage & 0xffff;
-                if (value == 1 && usagePage == 1 && (id == 4 || id == 5)) {
-                    return true;
-                }
-                usage = 0;
-                break;
-            }
-            default:
-                if ((item & 0x0c) == 0) {
-                    usage = 0;
-                }
-                break;
-        }
-    }
-    return false;
-}
-
 void interfaceEvent(hid_host_device_handle_t handle, hid_host_interface_event_t event, void*)
 {
     if (event == HID_HOST_INTERFACE_EVENT_DISCONNECTED) {
@@ -161,33 +120,17 @@ void interfaceEvent(hid_host_device_handle_t handle, hid_host_interface_event_t 
 
     portENTER_CRITICAL(&readingLock);
     if (handle == active) {
-        const bool dualsense = reading.vendor == 0x054c && reading.product == 0x0ce6;
-        if (!dualsense || (length == 64 && data[0] == 1)) {
+        uint8_t id;
+        uint16_t buttons;
+        int battery;
+        if (gamepadLayout.decode(data.data(), length, id, buttons, battery)) {
             ++reading.reports;
-        }
-        if (dualsense && length == 64 && data[0] == 1) {
-            const unsigned hat = data[8] & 15;
-            uint16_t buttons = 0;
-            if (hat >= 5 && hat <= 7) buttons |= Left;
-            if (hat >= 1 && hat <= 3) buttons |= Right;
-            if (hat >= 3 && hat <= 5) buttons |= Down;
-            if (hat == 0) buttons |= Drop;
-            if (data[8] & 0x20) buttons |= RotateClockwise;
-            if (data[8] & 0x10) buttons |= RotateAnticlockwise;
-            if (data[9] & 3) buttons |= Hold;
-            if (data[9] & 0x20) buttons |= Play;
-            if (data[9] & 0x10) buttons |= Pause;
-            reading.keys.pressed |= buttons & ~reading.keys.held;
-            reading.keys.held = buttons;
-            // DualSense USB report 01 holds charge state and battery band at byte 53.
-            const unsigned level = data[53] & 0xf;
-            const unsigned state = data[53] >> 4;
-            reading.battery = -1;
-            reading.charging = -1;
-            if (state <= 2 && level <= 10) {
-                reading.battery = state == 2 ? 100 : std::min(100U, 10 * level + 5);
-                reading.charging = state == 1;
-            }
+            gamepadReportStates[id] = buttons;
+            uint16_t held = 0;
+            for (const auto state : gamepadReportStates) held |= state;
+            reading.keys.pressed |= held & ~reading.keys.held;
+            reading.keys.held = held;
+            if (battery >= 0) reading.battery = battery;
         }
     }
     portEXIT_CRITICAL(&readingLock);
@@ -250,7 +193,8 @@ void setupInterface(hid_host_device_handle_t handle)
         }
     }
     const bool useKeyboard = useBoot || layout.size != 0;
-    const bool usePad = !useKeyboard && descriptor && gamepadDescriptor(descriptor, length);
+    const auto pad = useKeyboard ? GamepadLayout{} : parseGamepad(descriptor, length);
+    const bool usePad = pad.size != 0;
 
     portENTER_CRITICAL(&readingLock);
     const bool claimKeyboard = useKeyboard && !activeKeyboard;
@@ -266,6 +210,8 @@ void setupInterface(hid_host_device_handle_t handle)
         keyboard = {};
         keyboard.connected = true;
     } else if (claimPad) {
+        gamepadLayout = pad;
+        gamepadReportStates.fill(0);
         active = handle;
         reading.vendor = info.VID;
         reading.product = info.PID;

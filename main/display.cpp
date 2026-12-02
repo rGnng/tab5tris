@@ -79,6 +79,27 @@ void Canvas::text(int x, int y, int scale, Pixel color, std::string_view value)
     }
 }
 
+void Canvas::blitArgb(const uint32_t* source, int width, int height)
+{
+    const int scale = std::min(screenWidth / width, screenHeight / height);
+    const int left = (screenWidth - width * scale) / 2;
+    const int top = (screenHeight - height * scale) / 2;
+    firstColumn_ = left;
+    endColumn_ = left + width * scale;
+    for (int x = 0; x < width; ++x) {
+        const int physicalX = flipLandscape ? width - x - 1 : x;
+        Pixel* line = pixels_ + (left + physicalX * scale) * screenHeight + top;
+        for (int y = 0; y < height; ++y) {
+            // Tilengine's PC target writes RGB bytes to its little-endian framebuffer.
+            const auto color = source[y * width + x];
+            const int physicalY = flipLandscape ? y : height - y - 1;
+            std::fill_n(line + physicalY * scale, scale, rgb(color, color >> 8, color >> 16));
+        }
+        for (int copy = 1; copy < scale; ++copy)
+            std::copy_n(line, height * scale, line + copy * screenHeight);
+    }
+}
+
 void Canvas::resetDirty()
 {
     firstColumn_ = screenWidth;
@@ -139,7 +160,8 @@ void Display::clear(Pixel color)
         fill.fill_block_h = screenWidth;
         fill.mode = PPA_TRANS_MODE_BLOCKING;
         if (ppa_do_fill(accelerator_, &fill) == ESP_OK) {
-            // PPA writes directly to memory. Subsequent CPU drawing is tracked separately.
+            // PPA bypasses Canvas drawing, so mark the updated scanlines here.
+            canvas().markAllDirty();
             return;
         }
         ESP_LOGW(tag, "PPA clear failed, using CPU");

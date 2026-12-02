@@ -2,4 +2,5 @@
 cmake_minimum_required(VERSION 3.16)
 set(IDF_TARGET esp32p4 CACHE STRING "Tab5 processor")
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
-project(tab5tris VERSION 0.2.0)
+include(main/tab5/upstream.cmake)
+project(tab5tris VERSION 0.3.0)

@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+
+#include "liba_pc.h"
+#include "audio_files.h"
+#include <map>
+#define PLATFORM 7
+
+enum : uint32_t {
+    KEY_LEFT = 1 << 0,
+    KEY_RIGHT = 1 << 1,
+    KEY_DOWN = 1 << 2,
+    KEY_UP = 1 << 3,
+    KEY_A = 1 << 4,
+    KEY_B = 1 << 5,
+    KEY_L = 1 << 6,
+    KEY_R = 1 << 7,
+    KEY_START = 1 << 8,
+    KEY_SELECT = 1 << 9,
+    KEY_CONFIRM = 1 << 10,
+    KEY_RESET = 1 << 11,
+    KEY_180 = 1 << 12,
+    KEY_FULL = 0x1fff,
+};
+
+void windowInit();
+void updateWindow(uint8_t* pixels);
+void key_poll();
+uint32_t keys_raw();
+uint32_t key_is_down(uint32_t mask);
+uint32_t key_hit(uint32_t mask);
+uint32_t key_released(uint32_t mask);
+uint32_t key_first();
+extern std::map<int, std::string> keyToString;
+
+uint8_t* tab5RenderTarget();
+void tab5WaitTick();
+bool tab5BeginFrame();
+int apotrisMain();
+void tab5StartAudio();
+extern int rowStart;
+extern int rowEnd;

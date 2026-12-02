@@ -31,7 +31,9 @@ public:
     explicit Canvas(Pixel* pixels) : pixels_(pixels) {}
     void rect(int x, int y, int width, int height, Pixel color);
     void text(int x, int y, int scale, Pixel color, std::string_view text);
+    void blitArgb(const uint32_t* source, int width, int height);
     void resetDirty();
+    void markAllDirty() { firstColumn_ = 0; endColumn_ = screenWidth; }
     int firstColumn() const { return firstColumn_; }
     int endColumn() const { return endColumn_; }
 

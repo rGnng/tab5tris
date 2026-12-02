@@ -1,24 +1,26 @@
 # tab5tris
 
-Tab5tris is a low-latency block-stacking project for the M5Stack Tab5. The firmware compiles the Marathon gameplay engine from Apotris v4.2.0 by akouzoukos and contributors directly for the ESP32-P4. The Tab5 frontend uses native RGB565 MIPI-DSI framebuffers, PPA fills, USB HID and its own font.
+An ESP32-P4 build of Apotris 4.2.0 for the M5Stack Tab5. It compiles the upstream game loop, title screen, modes and menus, and uses the same Tilengine renderer as the upstream desktop build. The Tab5 backend supplies USB input, frame timing, RGB565 MIPI-DSI output, and microSD saves.
 
-The Japanese arcade-style power-on self-test shows DSI refresh events and framebuffer swaps, then starts the autoplay demo. The demo also shows USB HID gamepad report rate and wired DualSense battery level when available. Optical validation of display timing is future work.
+The game uses the public-domain font8x8 face, including a compact variant for pixel text. Music assets and music settings are omitted. The original sound effects play through the Tab5 speaker.
 
-Connect a USB HID keyboard to USB-A and press Enter to play. The firmware supports boot keyboard reports and report-mode arrays or key bitmaps. Use Left and Right to move, Down to soft drop, Up or X to rotate clockwise, Z to rotate counterclockwise, Space to hard drop, and C to hold. Esc pauses, R resets the game, and Enter starts a fresh game. A wired DualSense uses Options to start, the D-pad to move or drop, Cross and Square to rotate, and the shoulder buttons to hold.
+The Japanese arcade-style power-on self-test reports DSI refresh and USB initialization before the Apotris title screen. Landscape defaults to 180°. Use **Tab5tris → Landscape display rotation** in `idf.py menuconfig` to change it.
 
-USB-A defaults to full/low-speed compatibility mode. To let a device negotiate high speed, disable **Tab5tris → Run USB-A in full/low-speed compatibility mode** in `idf.py menuconfig`.
+## Controls
 
-## Build the firmware
+On a USB keyboard, use the arrow keys to navigate, Enter to select, Z to go back, and Esc to pause. Default play controls are Left and Right to move, Down to soft drop, Up or Space to hard drop, X and Z to rotate, A to rotate 180°, C to hold, and S to activate Zone in modes that support it. Use Apotris's Controls menu to change bindings.
 
-With ESP-IDF 5.5.6 installed and its environment activated, run `idf.py build` from the repository root. The default configuration targets early ESP32-P4 silicon, including the Tab5 with revision v1.3.
+The firmware reads USB HID gamepad descriptors, including hats, directional buttons, axes, and face buttons. Use an 8BitDo controller's wired USB HID mode when available. Button numbering and battery reporting depend on the controller's mode and descriptor. The serial console reports the measured input-report rate and any battery level exposed by the controller.
 
-The landscape orientation defaults to 180°. Choose 0° or 180° under **Tab5tris → Landscape display rotation** in `idf.py menuconfig`, then rebuild.
+## Build and install
 
-The app image is `build/tab5tris.bin`. With M5Launcher already installed, copy that file to the Tab5 microSD and select it from **SD** in Launcher. For a standalone installation, ESP-IDF's `idf.py -p <port> flash monitor` installs the project's bootloader, partition table, and app.
+Activate ESP-IDF 5.5.6, then run `idf.py build`. The first configure fetches the pinned upstream Apotris, Tilengine and font source revisions. The app image is `build/tab5tris.bin`. Install it as an app in M5Launcher. The default config targets early ESP32-P4 silicon, including the Tab5 with revision v1.3.
 
-- [Implementation plan and hardware acceptance tests](PLAN.md)
-- [Japanese arcade-style power-on self-test screen](PLAN.md#3-japanese-arcade-style-power-on-self-test-screen)
-- [Apotris upstream](https://gitea.com/akouzoukos/apotris)
-- [M5Stack Tab5 hardware documentation](https://docs.m5stack.com/en/core/Tab5)
+The Tab5 build includes the upstream offline modes. Network multiplayer, rumble, and desktop shaders require platform support beyond this build. The native save is stored as `Apotris.sav` on the microSD.
 
-Project material is licensed under [GNU AGPL v3.0](LICENSE.txt), matching the upstream license version. See the plan for attribution, dependencies, and firmware source distribution.
+## Sources and license
+
+- Apotris 4.2.0 by akouzoukos and contributors is licensed under AGPLv3. The source pins and Tab5 adaptations are in [upstream.cmake](main/tab5/upstream.cmake) and [prepare.py](main/tab5/prepare.py). [Upstream source and notices](https://gitea.com/akouzoukos/apotris/src/commit/c0b7d1a5ca7475a429666632807d1e471b8d144b)
+- Tilengine is built from the exact submodule revision used by this Apotris release. [Tilengine source and license](https://gitea.com/Apotris/Tilengine/src/commit/114c5e794c39cc8e8a3db36eec6eb3442cdd08ed)
+- Font8x8 is public domain. [Font source and attribution](https://github.com/dhepper/font8x8/tree/8e279d2d864e79128e96188a6b9526cfa3fbfef9)
+- Tab5 integration source is available under [GNU AGPL v3.0](LICENSE.txt).
