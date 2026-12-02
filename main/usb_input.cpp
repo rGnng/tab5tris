@@ -166,6 +166,19 @@ void interfaceEvent(hid_host_device_handle_t handle, hid_host_interface_event_t 
             ++reading.reports;
         }
         if (dualsense && length == 64 && data[0] == 1) {
+            const unsigned hat = data[8] & 15;
+            uint16_t buttons = 0;
+            if (hat >= 5 && hat <= 7) buttons |= Left;
+            if (hat >= 1 && hat <= 3) buttons |= Right;
+            if (hat >= 3 && hat <= 5) buttons |= Down;
+            if (hat == 0) buttons |= Drop;
+            if (data[8] & 0x20) buttons |= RotateClockwise;
+            if (data[8] & 0x10) buttons |= RotateAnticlockwise;
+            if (data[9] & 3) buttons |= Hold;
+            if (data[9] & 0x20) buttons |= Play;
+            if (data[9] & 0x10) buttons |= Pause;
+            reading.keys.pressed |= buttons & ~reading.keys.held;
+            reading.keys.held = buttons;
             // DualSense USB report 01 holds charge state and battery band at byte 53.
             const unsigned level = data[53] & 0xf;
             const unsigned state = data[53] >> 4;
@@ -383,6 +396,7 @@ GamepadReading readGamepad()
 {
     portENTER_CRITICAL(&readingLock);
     const auto sample = reading;
+    reading.keys.pressed = 0;
     portEXIT_CRITICAL(&readingLock);
     return sample;
 }

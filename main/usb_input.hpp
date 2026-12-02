@@ -8,6 +8,7 @@
 namespace tab5tris {
 
 struct GamepadReading {
+    Keys keys;
     uint16_t vendor = 0;
     uint16_t product = 0;
     uint32_t reports = 0;

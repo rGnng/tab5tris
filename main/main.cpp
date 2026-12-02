@@ -196,7 +196,7 @@ void drawGame(Display& display, const Game& game, const Post& post, const Scanou
         }
     }
 
-    for (const auto cell : game.active()) {
+    if (game.kind() >= 0) for (const auto cell : game.active()) {
         tile(canvas, boardX + game.pixelX(now, tileSize) + cell.x * tileSize,
              boardY + game.pixelY(now, tileSize) + cell.y * tileSize, tileSize, tiles[game.kind()]);
     }
@@ -332,7 +332,9 @@ esp_err_t run()
         }
         hadKeyboard = keyboard.connected;
         const bool previouslyAutomatic = game.automatic();
-        game.update(now, keyboard.keys);
+        Keys controls{static_cast<uint16_t>(keyboard.keys.held | pad.keys.held),
+                      static_cast<uint16_t>(keyboard.keys.pressed | pad.keys.pressed)};
+        game.update(now, controls);
         if (game.automatic() != previouslyAutomatic) {
             ESP_LOGI(tag, "Keyboard switched to %s", game.automatic() ? "demo" : "player mode");
         }

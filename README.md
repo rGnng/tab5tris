@@ -1,14 +1,14 @@
 # tab5tris
 
-Tab5tris is a low-latency block-stacking project for the M5Stack Tab5. Apotris by akouzoukos is the reference for planned gameplay controls and timing. The first firmware uses its own graphics, font, and autoplay.
+Tab5tris is a low-latency block-stacking project for the M5Stack Tab5. The firmware compiles the Marathon gameplay engine from Apotris v4.2.0 by akouzoukos and contributors directly for the ESP32-P4. The Tab5 frontend uses native RGB565 MIPI-DSI framebuffers, PPA fills, USB HID and its own font.
 
 The Japanese arcade-style power-on self-test shows DSI refresh events and framebuffer swaps, then starts the autoplay demo. The demo also shows USB HID gamepad report rate and wired DualSense battery level when available. Optical validation of display timing is future work.
 
-Connect a USB HID keyboard to USB-A and press Enter to play. The firmware supports boot keyboard reports and report-mode arrays or key bitmaps. Use Left and Right to move, Down to soft drop, Up or X to rotate clockwise, Z to rotate counterclockwise, Space to hard drop, and C to hold. Esc pauses, R resets the game, and Enter returns to autoplay.
+Connect a USB HID keyboard to USB-A and press Enter to play. The firmware supports boot keyboard reports and report-mode arrays or key bitmaps. Use Left and Right to move, Down to soft drop, Up or X to rotate clockwise, Z to rotate counterclockwise, Space to hard drop, and C to hold. Esc pauses, R resets the game, and Enter starts a fresh game. A wired DualSense uses Options to start, the D-pad to move or drop, Cross and Square to rotate, and the shoulder buttons to hold.
 
 USB-A defaults to full/low-speed compatibility mode. To let a device negotiate high speed, disable **Tab5tris → Run USB-A in full/low-speed compatibility mode** in `idf.py menuconfig`.
 
-## Build the demo
+## Build the firmware
 
 With ESP-IDF 5.5.6 installed and its environment activated, run `idf.py build` from the repository root. The default configuration targets early ESP32-P4 silicon, including the Tab5 with revision v1.3.
 

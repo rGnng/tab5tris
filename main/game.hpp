@@ -2,6 +2,8 @@
 #pragma once
 
 #include <array>
+#include <memory>
+#include "apotris/blockEngine.hpp"
 #include <cstdint>
 
 namespace tab5tris {
@@ -36,56 +38,26 @@ public:
 
     void update(int64_t now, Keys keys = {});
     const Board& board() const { return board_; }
-    Shape active() const { return shape(kind_, rotation_); }
-    int kind() const { return kind_; }
-    int next() const { return next_; }
-    int heldPiece() const { return heldPiece_; }
-    int lines() const { return lines_; }
-    int score() const { return score_; }
+    Shape active() const { return shape(kind(), engine_->pawn.rotation); }
+    int kind() const { return engine_->pawn.current; }
+    int next() const { return engine_->queue.array[0]; }
+    int heldPiece() const { return engine_->held; }
+    int lines() const { return engine_->linesCleared; }
+    int score() const { return engine_->score; }
     bool automatic() const { return automatic_; }
     bool paused() const { return paused_; }
-    bool lost() const { return lost_; }
-    int pixelX(int64_t now, int tile) const;
-    int pixelY(int64_t now, int tile) const;
-
+    bool lost() const { return engine_->lost || engine_->won; }
+    int pixelX(int64_t, int tile) const { return engine_->pawn.x * tile; }
+    int pixelY(int64_t, int tile) const { return (engine_->pawn.y - rows) * tile; }
 private:
-    void spawnDemo(int64_t now);
-    void updateDemo(int64_t now);
-    void spawnManual(int64_t now, int savedPiece = -1);
-    void updateManual(int64_t now, Keys keys);
-    void moveHorizontal(int64_t now, Keys keys);
-    void rotateManual(int direction);
-    void lockManual(int64_t now);
-    int drawPiece();
-    bool fits(const Shape& piece, int x, int y) const;
-    std::array<int, 2> placement() const;
-    int settle(const Shape& piece, int x, int y);
-
+    void start(int seed);
+    std::unique_ptr<BlockEngine::Game> engine_;
     Board board_{};
-    std::array<int, 7> bag_{};
-    int remaining_ = 0;
-    uint32_t random_ = 0x9E3779B9;
-    int kind_ = -1;
-    int next_ = -1;
-    int rotation_ = 0;
-    int x_ = 3;
-    int y_ = -3;
-    int priorX_ = x_;
-    int priorY_ = y_;
-    int targetX_ = x_;
-    int64_t stepStart_ = 0;
-    int64_t nextStep_ = 0;
-    int lines_ = 0;
-    int score_ = 0;
     bool automatic_ = true;
     bool paused_ = false;
-    bool lost_ = false;
-    bool usedHold_ = false;
-    int heldPiece_ = -1;
-    int repeatDirection_ = 0;
-    int64_t nextRepeat_ = 0;
-    int64_t nextGravity_ = 0;
-    int64_t groundedSince_ = -1;
+    uint16_t held_ = 0;
+    int64_t last_ = 0;
+    int64_t phase_ = 0;
+    int demoTick_ = 0;
 };
-
 }
