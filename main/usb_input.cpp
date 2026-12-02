@@ -29,6 +29,9 @@ hid_host_device_handle_t activeKeyboard;
 KeyboardLayout keyboardLayout;
 std::array<uint16_t, 256> keyboardReportStates;
 bool bootKeyboard;
+bool bootLayoutAllowed;
+unsigned rawKeyboardReports;
+bool previousEnterToken;
 
 void keyboardEvent(hid_host_device_handle_t handle, hid_host_interface_event_t event)
 {
@@ -50,8 +53,22 @@ void keyboardEvent(hid_host_device_handle_t handle, hid_host_interface_event_t e
     }
     uint16_t held = 0;
     uint8_t id = 0;
-    const bool decoded = bootKeyboard ? decodeBootKeyboard(data.data(), length, held) :
-                         keyboardLayout.decode(data.data(), length, id, held);
+    bool decoded = bootKeyboard ? decodeBootKeyboard(data.data(), length, held) :
+                   keyboardLayout.decode(data.data(), length, id, held);
+    if (!decoded && bootLayoutAllowed && length == 8) {
+        decoded = decodeBootKeyboard(data.data(), length, held);
+        if (decoded) {
+            bootKeyboard = true;
+        }
+    }
+    const auto end = data.begin() + length;
+    const bool enterToken = std::find(data.begin(), end, 0x28) != end ||
+                            std::find(data.begin(), end, 0x58) != end;
+    if (++rawKeyboardReports <= 4 || enterToken != previousEnterToken) {
+        ESP_LOGI(tag, "Keyboard report %u: bytes=%zu, id=%u, decoded=%d, enter-usage=%d, controls=%03x",
+                 rawKeyboardReports, length, id, decoded, enterToken, held);
+    }
+    previousEnterToken = enterToken;
     if (!decoded) {
         return;
     }
@@ -63,12 +80,16 @@ void keyboardEvent(hid_host_device_handle_t handle, hid_host_interface_event_t e
         }
     }
     portENTER_CRITICAL(&readingLock);
-    keyboard.keys.pressed |= held & ~keyboard.keys.held;
+    const auto pressed = held & ~keyboard.keys.held;
+    keyboard.keys.pressed |= pressed;
     keyboard.keys.held = held;
     const bool first = keyboard.reports++ == 0;
     portEXIT_CRITICAL(&readingLock);
     if (first) {
         ESP_LOGI(tag, "First keyboard input report, %zu bytes", length);
+    }
+    if (pressed & Play) {
+        ESP_LOGI(tag, "Keyboard Enter mapped to Play");
     }
 }
 
@@ -199,6 +220,12 @@ void setupInterface(hid_host_device_handle_t handle)
     const auto* descriptor = hid_host_get_report_descriptor(handle, &length);
     const auto layout = parseKeyboard(descriptor, length);
     bool useBoot = false;
+    if (keyboardBootInterface && layout.size != 0) {
+        const auto protocol = hid_class_request_set_protocol(handle, HID_REPORT_PROTOCOL_REPORT);
+        if (protocol != ESP_OK) {
+            ESP_LOGW(tag, "Keyboard report protocol: %s", esp_err_to_name(protocol));
+        }
+    }
     if (keyboardBootInterface && layout.size == 0) {
         const auto protocol = hid_class_request_set_protocol(handle, HID_REPORT_PROTOCOL_BOOT);
         useBoot = protocol == ESP_OK;
@@ -219,6 +246,9 @@ void setupInterface(hid_host_device_handle_t handle)
         keyboardLayout = layout;
         keyboardReportStates.fill(0);
         bootKeyboard = useBoot;
+        bootLayoutAllowed = keyboardBootInterface;
+        rawKeyboardReports = 0;
+        previousEnterToken = false;
         activeKeyboard = handle;
         keyboard = {};
         keyboard.connected = true;

@@ -331,7 +331,11 @@ esp_err_t run()
             keyboard.keys.pressed |= Pause;
         }
         hadKeyboard = keyboard.connected;
+        const bool previouslyAutomatic = game.automatic();
         game.update(now, keyboard.keys);
+        if (game.automatic() != previouslyAutomatic) {
+            ESP_LOGI(tag, "Keyboard switched to %s", game.automatic() ? "demo" : "player mode");
+        }
         drawGame(display, game, post, initial, pad, reportRate, keyboard, now, initialFrames > 0);
         initialFrames = std::max(0, initialFrames - 1);
         result = display.present();
