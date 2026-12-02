@@ -492,6 +492,12 @@ entry = entry.replace("loadTiles(2, 1, font1tiles_bin, font1tiles_bin_size / 32)
                       "loadTiles(2, 1, tab5FontTiles(), font1tiles_bin_size / 32);")
 write("entry.cpp", entry)
 
+title = (upstream / "source/screenTitle.cpp").read_text()
+title = replace_once(title, "    demoTimer++;\n    if (demoTimer >= demoMax) {",
+                     "    const int delay = tab5DemoDelayFrames();\n"
+                     "    if (delay > 0 && ++demoTimer >= delay) {")
+write("screen_title.cpp", title)
+
 saving = (upstream / "source/saving.cpp").read_text()
 saving = replace_once(saving, ".rotate180 = UNBOUND,", ".rotate180 = KEY_180,")
 saving = replace_once(saving, ".zone = KEY_SELECT,", ".zone = KEY_L,")
@@ -546,4 +552,5 @@ menu = replace_once(menu, 'new WindowOptionScene();', 'new Tab5OptionsScene();')
 write("menu_system.cpp", menu)
 
 scene = (upstream / "include/scene.hpp").read_text()
-write("scene.hpp", replace_once(scene, 'result.push_front("Video");', 'result.push_front("Tab5");'))
+scene = replace_once(scene, 'result.push_front("Video");', 'result.push_front("Tab5");')
+write("scene.hpp", replace_once(scene, "    const int demoMax = 60 * 10;\n", ""))

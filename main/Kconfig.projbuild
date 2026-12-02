@@ -1,7 +1,7 @@
 menu "Tab5tris"
 
     choice TAB5TRIS_DISPLAY_ROTATION
-        prompt "Landscape display rotation"
+        prompt "Default landscape display rotation"
         default TAB5TRIS_ROTATION_180
 
         config TAB5TRIS_ROTATION_0
@@ -30,18 +30,18 @@ menu "Tab5tris"
     endchoice
 
     config TAB5TRIS_DEBUG_FPS
-        bool "Show live display FPS"
+        bool "Enable FPS overlay by default and profile raster stages"
         default n
         help
-            Overlay the displayed game frames per second and measured panel
-            refresh rate in the upper-right corner.
+            Default to showing the live display FPS overlay and report raster
+            stage timings on missed scans. Soft DIP can toggle the overlay.
 
     config TAB5TRIS_USB_FULL_LOW_SPEED
-        bool "Run USB-A in full/low-speed compatibility mode"
+        bool "Default USB-A to full/low-speed compatibility mode"
         default y
         help
             Some keyboards fail enumeration when the Tab5 uses its default
-            high-speed host mode. Disable this option to allow high-speed USB
-            devices to negotiate their maximum speed.
+            high-speed host mode. Soft DIP can choose the USB mode for the next
+            boot.
 
 endmenu

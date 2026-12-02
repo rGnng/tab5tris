@@ -23,7 +23,7 @@ struct KeyboardReading {
     bool connected = false;
 };
 
-esp_err_t startUsbInput();
+esp_err_t startUsbInput(bool fullLowSpeed);
 GamepadReading readGamepad();
 KeyboardReading takeKeyboard();
 

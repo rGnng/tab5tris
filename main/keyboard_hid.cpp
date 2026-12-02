@@ -23,7 +23,7 @@ uint16_t keyForUsage(uint32_t usage)
         case 0x04: return Rotate180;
         case 0x16: return Zone;
         case 0x2b: return Select;
-        default: return 0;
+        default: return usage >= 4 && usage <= 0xe7 ? Other : 0;
     }
 }
 
@@ -71,7 +71,7 @@ uint16_t buttonKey(unsigned usage, bool extended = false)
         if (usage == 9) return Select;
         if (usage == 10) return Pause;
     }
-    return usage >= 1 && usage <= std::size(buttons) ? buttons[usage - 1] : 0;
+    return usage >= 1 && usage <= std::size(buttons) ? buttons[usage - 1] : Other;
 }
 }
 
@@ -202,7 +202,7 @@ static KeyboardLayout parseDescriptor(const uint8_t* descriptor, size_t size, Ga
                              local.first + i : 0);
                         if (usage <= 0xffff) usage |= global.page << 16;
                         const bool supported =
-                            (usage >= 0x90001 && usage <= 0x9000a) ||
+                            (usage >= 0x90001 && usage <= 0x90018) ||
                             usage == 0x10030 || usage == 0x10031 || usage == 0x10039 ||
                             (usage >= 0x10090 && usage <= 0x10093) || usage == 0x60020;
                         if (usage == 0x9000a) pad->extendedButtons = true;
@@ -327,7 +327,7 @@ bool decodeBootKeyboard(const uint8_t* data, size_t length, uint16_t& held)
     if (length < 8) {
         return false;
     }
-    held = 0;
+    held = data[0] ? Other : 0;
     for (size_t i = 2; i < 8; ++i) {
         if (data[i] >= 1 && data[i] <= 3) {
             return false;

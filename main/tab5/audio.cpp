@@ -145,7 +145,7 @@ void mixer(void*)
             int value = 0;
             for (auto& voice : voices) {
                 if (!voice.running()) continue;
-                value += voice.samples[voice.position >> 16] * voice.volume / 10;
+                value += voice.samples[voice.position >> 16] * voice.volume / 1000;
                 voice.position += voice.step;
             }
             output[i] = output[i + 1] = std::clamp(value, -32768, 32767);
@@ -168,9 +168,9 @@ void tab5StartAudio()
 void sfxRate(int effect, float speed)
 {
     if (!queue || !savefile || effect < 0 || effect >= static_cast<int>(std::size(effectRanges))) return;
-    const int volume = savefile->settings.sfxVolume;
+    const int volume = std::min<int>(savefile->settings.sfxVolume, 10) * (demo ? tab5DemoSoundLevel() : 100);
     if (volume <= 0) return;
-    const Sound sound{effect, std::min(volume, 10), static_cast<uint32_t>(std::clamp(speed, 0.1f, 4.0f) * 65536)};
+    const Sound sound{effect, volume, static_cast<uint32_t>(std::clamp(speed, 0.1f, 4.0f) * 65536)};
     xQueueSend(queue, &sound, 0);
 }
 

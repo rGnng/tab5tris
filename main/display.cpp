@@ -11,9 +11,10 @@
 #include "esp_timer.h"
 
 namespace tab5tris {
+int displayRotation = defaultDisplayRotation;
+
 namespace {
 constexpr auto tag = "display";
-constexpr bool flipLandscape = displayRotation == 180;
 constexpr std::string_view symbols = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.:-/%+()";
 using Glyph = std::array<uint8_t, 7>;
 constexpr Glyph font[]{
@@ -49,6 +50,7 @@ void Canvas::rect(int x, int y, int width, int height, Pixel color)
     }
     // The DSI panel addresses portrait scanlines. Map the clipped landscape
     // rectangle before tracking the physical rows that need to be flushed.
+    const bool flipLandscape = displayRotation == 180;
     const int firstLine = flipLandscape ? screenWidth - right : left;
     const int endLine = flipLandscape ? screenWidth - left : right;
     const int firstPixel = flipLandscape ? top : screenHeight - bottom;

@@ -27,7 +27,7 @@ Evaluate wireless after wired acceptance. The Tab5's ESP32-C6 supports BLE. Veri
 
 ## 3. Power-on self-test
 
-Show the power-on self-test while measuring display refresh and framebuffer swaps. Include USB-A initialization status, any detected controller, and the Tab5 battery reading. Advance to the Apotris title screen after a three-second measurement window. Log the startup results over USB-C and use the debug FPS overlay and serial counters to track frame pacing during play.
+Show the power-on self-test while measuring display refresh and framebuffer swaps. Include USB-A initialization status, any detected controller, and the Tab5 battery reading. After the three-second test, advance to Apotris automatically or wait for input, according to the saved Soft DIP setting. Open Soft DIP by touch, keyboard X, or gamepad Select. Include a button test and controls for demo delay and sound, rotation, USB mode, and the FPS overlay. Log startup and gameplay frame pacing results over USB-C.
 
 - **Panel refresh.** Timestamp a DSI event verified to occur once per refresh on the selected driver and panel. Report measured refresh Hz and the longest interval.
 - **Frame pacing.** Track presented game FPS and missed deadlines during play and attract mode. Keep the gamepad input-report rate independent of display timing.

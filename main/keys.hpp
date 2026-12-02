@@ -20,6 +20,7 @@ enum Key : uint16_t {
     Zone = 1 << 11,
     Rotate180 = 1 << 12,
     Select = 1 << 13,
+    Other = 1 << 14,
 };
 
 struct Keys {

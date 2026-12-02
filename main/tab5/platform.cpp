@@ -16,7 +16,9 @@
 
 #include "def.h"
 #include "scene.hpp"
+#include "battery.hpp"
 #include "display.hpp"
+#include "soft_dip.hpp"
 #include "usb_input.hpp"
 
 #include "bsp/m5stack_tab5.h"
@@ -49,7 +51,14 @@ uint32_t savedPreferences;
 constexpr const char* preferencesNamespace = "apotris_tab5";
 constexpr int stripLines = 8;
 constexpr int outputScale = tab5tris::screenWidth / tab5hd::width;
-constexpr bool flipLandscape = tab5tris::displayRotation == 180;
+bool flipLandscape;
+tab5tris::SoftDipSettings softDip;
+constexpr int batteryLeft = 12;
+constexpr int batteryTop = 12;
+constexpr int batteryWidth = 144;
+constexpr int batteryHeight = 44;
+tab5tris::BatteryReading batteryForFrame;
+tab5tris::BatteryReading batteryDrawn[2];
 constexpr int blocksPerStrip = tab5hd::width / stripLines;
 constexpr int stripsPerFrame = (tab5hd::height + stripLines - 1) / stripLines;
 constexpr int stripsPerBand = 6;
@@ -310,9 +319,11 @@ std::map<int, std::string> keyToString{
 };
 
 namespace tab5tris {
-esp_err_t runApotris(Display& panel)
+esp_err_t runApotris(Display& panel, const SoftDipSettings& settings)
 {
     display = &panel;
+    flipLandscape = settings.rotateDisplay;
+    softDip = settings;
     loadPreferences();
     tab5SetBrightness(brightness);
     storage = bsp_sdcard_mount() == ESP_OK;
@@ -340,12 +351,16 @@ esp_err_t runApotris(Display& panel)
     if (xTaskCreatePinnedToCore(displayWorker, "apotris_video", 4096, nullptr, 5, &displayTask, 0) != pdPASS)
         return ESP_ERR_NO_MEM;
     ESP_LOGI("apotris", "Starting Apotris %s", APOTRIS_VERSION);
-#ifdef CONFIG_TAB5TRIS_DEBUG_FPS
-    ESP_LOGI("apotris", "Debug FPS overlay enabled");
-#endif
+    ESP_LOGI("apotris", "Demo delay %d s, demo sound %d%%, rotation %d, FPS overlay %s",
+             softDip.demoDelaySeconds, softDip.demoSoundLevel, displayRotation,
+             softDip.showFps ? "on" : "off");
+    down = nativeKeys(takeKeyboard().keys.held | readGamepad().keys.held);
     return apotrisMain() == 0 ? ESP_OK : ESP_FAIL;
 }
 }
+
+int tab5DemoDelayFrames() { return softDip.demoDelaySeconds * 60; }
+int tab5DemoSoundLevel() { return softDip.demoSoundLevel; }
 
 void tab5WaitTick()
 {
@@ -452,6 +467,15 @@ void renderFrame()
     renderStarted = esp_timer_get_time();
     outputTime = 0;
     renderScene = dynamic_cast<GameScene*>(scene) ? "game" : dynamic_cast<TitleScene*>(scene) ? "title" : "menu";
+    batteryForFrame = tab5tris::tabletBattery();
+    const auto back = display->backBufferIndex();
+    if (batteryForFrame.percent < 0 && batteryDrawn[back].percent >= 0) {
+        // Restore the scene under the old HUD from the tile cache.
+        constexpr int blockSize = stripLines * outputScale;
+        for (int strip = batteryTop / blockSize; strip <= (batteryTop + batteryHeight - 1) / blockSize; ++strip)
+            for (int column = batteryLeft / blockSize; column <= (batteryLeft + batteryWidth - 1) / blockSize; ++column)
+                dirtyStrips[back][strip / stripsPerBand][column].set(strip % stripsPerBand);
+    }
     publishedBands.store(0, std::memory_order_relaxed);
     transferPending.store(true, std::memory_order_release);
 #ifdef CONFIG_TAB5TRIS_DEBUG_FPS
@@ -529,8 +553,33 @@ void recordFrames(int64_t now, int64_t copyTime, size_t copied, const tab5tris::
     }
 }
 
-#ifdef CONFIG_TAB5TRIS_DEBUG_FPS
-bool drawFpsOverlay()
+bool dirtyAt(int first, int end, int left, int width)
+{
+    const int physical = flipLandscape ? tab5tris::screenWidth - left - width : left;
+    return first < physical + width && end > physical && first < end;
+}
+
+bool drawBatteryOverlay(int first, int end)
+{
+    using namespace tab5tris;
+    auto& previous = batteryDrawn[display->backBufferIndex()];
+    const bool unchanged = previous.percent == batteryForFrame.percent && previous.state == batteryForFrame.state;
+    previous = batteryForFrame;
+    if (previous.percent < 0 || (unchanged && !dirtyAt(first, end, batteryLeft, batteryWidth)))
+        return false;
+    char level[16];
+    std::snprintf(level, sizeof(level), "BAT %d%%", previous.percent);
+    const auto charging = previous.state == BatteryState::Charging;
+    const char* state = charging ? "CHARGING" :
+                        previous.state == BatteryState::Discharging ? "ON BATTERY" : "IDLE";
+    auto& canvas = display->canvas();
+    canvas.rect(batteryLeft, batteryTop, batteryWidth, batteryHeight, rgb(8, 14, 20));
+    canvas.text(batteryLeft + 8, batteryTop + 5, 2, rgb(225, 246, 235), level);
+    canvas.text(batteryLeft + 8, batteryTop + 24, 2, charging ? rgb(105, 244, 186) : rgb(225, 246, 235), state);
+    return true;
+}
+
+bool drawFpsOverlay(int first, int end)
 {
     using namespace tab5tris;
     const auto scanout = display->scanout();
@@ -551,18 +600,15 @@ bool drawFpsOverlay()
     }
     constexpr int left = screenWidth - 222;
     constexpr int width = 210;
-    constexpr int first = flipLandscape ? screenWidth - left - width : left;
     auto& canvas = display->canvas();
     auto& backRevision = painted[display->backBufferIndex()];
-    if (backRevision == revision && (canvas.firstColumn() >= first + width || canvas.endColumn() <= first))
+    if (backRevision == revision && !dirtyAt(first, end, left, width))
         return false;
-    if (scanoutCopy.enabled()) canvas.resetDirty();
     canvas.rect(left, 12, width, 24, rgb(8, 14, 20));
     canvas.text(left + 8, 17, 2, rgb(225, 246, 235), text);
     backRevision = revision;
     return true;
 }
-#endif
 
 void displayWorker(void*)
 {
@@ -587,12 +633,19 @@ void displayWorker(void*)
         const auto waiting = esp_timer_get_time();
         scanoutCopy.wait();
         copyTime += esp_timer_get_time() - waiting;
-#ifdef CONFIG_TAB5TRIS_DEBUG_FPS
-        if (drawFpsOverlay() && dmaTarget)
-            scanoutCopy.flushOverlay(dmaTarget, display->canvas().firstColumn(), display->canvas().endColumn());
-#endif
-        // DMA writes are already in PSRAM. Only the CPU overlay needed cache sync.
-        if (dmaTarget) display->canvas().resetDirty();
+        auto& canvas = display->canvas();
+        const int first = canvas.firstColumn();
+        const int end = canvas.endColumn();
+        // Flush the two HUD regions independently when DMA owns the scene.
+        if (dmaTarget) canvas.resetDirty();
+        if (drawBatteryOverlay(first, end) && dmaTarget) {
+            scanoutCopy.flushOverlay(dmaTarget, canvas.firstColumn(), canvas.endColumn());
+            canvas.resetDirty();
+        }
+        if (softDip.showFps && drawFpsOverlay(first, end) && dmaTarget) {
+            scanoutCopy.flushOverlay(dmaTarget, canvas.firstColumn(), canvas.endColumn());
+            canvas.resetDirty();
+        }
         // An unchanged back buffer can differ from the visible buffer.
         if (display->canvas().firstColumn() >= display->canvas().endColumn())
             display->canvas().markColumnsDirty(0, 1);

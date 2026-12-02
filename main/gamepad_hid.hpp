@@ -15,7 +15,7 @@ struct GamepadLayout {
         int32_t minimum;
         int32_t maximum;
     };
-    std::array<Field, 32> fields{};
+    std::array<Field, 48> fields{};
     size_t size = 0;
     bool extendedButtons = false;
     bool reportIds = false;

@@ -15,10 +15,11 @@ namespace tab5tris {
 constexpr int screenWidth = 1280;
 constexpr int screenHeight = 720;
 #ifdef CONFIG_TAB5TRIS_ROTATION_180
-constexpr int displayRotation = 180;
+constexpr int defaultDisplayRotation = 180;
 #else
-constexpr int displayRotation = 0;
+constexpr int defaultDisplayRotation = 0;
 #endif
+extern int displayRotation;
 using Pixel = uint16_t;
 
 constexpr Pixel rgb(unsigned red, unsigned green, unsigned blue)

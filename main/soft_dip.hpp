@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+
+#include "bsp/touch.h"
+#include "display.hpp"
+#include "usb_input.hpp"
+
+namespace tab5tris {
+
+struct SoftDipSettings {
+    static constexpr int defaultDelaySeconds = 10;
+    static constexpr int maxDelaySeconds = 999;
+
+    int demoDelaySeconds = defaultDelaySeconds;
+    int demoSoundLevel = 100;
+    bool rotateDisplay = defaultDisplayRotation == 180;
+#ifdef CONFIG_TAB5TRIS_USB_FULL_LOW_SPEED
+    bool usbCompatibility = true;
+#else
+    bool usbCompatibility = false;
+#endif
+#ifdef CONFIG_TAB5TRIS_DEBUG_FPS
+    bool showFps = true;
+#else
+    bool showFps = false;
+#endif
+    bool autoAdvance = true;
+};
+
+struct BootInput {
+    GamepadReading gamepad;
+    KeyboardReading keyboard;
+    int x = -1;
+    int y = -1;
+
+    bool confirm() const;
+    bool cancel() const;
+};
+
+class BootControls {
+public:
+    BootControls();
+    ~BootControls();
+    BootControls(const BootControls&) = delete;
+    BootControls& operator=(const BootControls&) = delete;
+    BootInput poll(int64_t now);
+
+private:
+    esp_lcd_touch_handle_t touch_ = nullptr;
+    int64_t nextTouchPoll_ = 0;
+    bool touched_ = false;
+};
+
+SoftDipSettings loadSoftDip();
+void drawSoftDipButton(Canvas& canvas);
+bool wantsSoftDip(const BootInput& input);
+void drawContinueButton(Canvas& canvas);
+bool wantsContinue(const BootInput& input);
+esp_err_t openSoftDip(Display& display, BootControls& controls, SoftDipSettings& settings);
+
+}

@@ -20,6 +20,9 @@ namespace tab5tris {
 namespace {
 constexpr auto tag = "usb_input";
 constexpr unsigned usbAPort = 0;
+#ifndef USB_DWC_HAL_INIT_HAS_CONFIG
+bool useFullLowSpeed;
+#endif
 QueueHandle_t connectedInterfaces;
 portMUX_TYPE readingLock = portMUX_INITIALIZER_UNLOCKED;
 GamepadReading reading;
@@ -264,7 +267,6 @@ void driverEvent(hid_host_device_handle_t handle, hid_host_driver_event_t event,
 }
 }
 
-#ifdef CONFIG_TAB5TRIS_USB_FULL_LOW_SPEED
 extern "C" void __real_usb_dwc_hal_core_soft_reset(usb_dwc_hal_context_t* hal);
 
 extern "C" void __wrap_usb_dwc_hal_core_soft_reset(usb_dwc_hal_context_t* hal)
@@ -272,14 +274,13 @@ extern "C" void __wrap_usb_dwc_hal_core_soft_reset(usb_dwc_hal_context_t* hal)
     __real_usb_dwc_hal_core_soft_reset(hal);
 #ifndef USB_DWC_HAL_INIT_HAS_CONFIG
     // A disconnect can reset the controller and clear its host configuration.
-    if (hal->dev == USB_DWC_LL_GET_HW(usbAPort)) {
+    if (useFullLowSpeed && hal->dev == USB_DWC_LL_GET_HW(usbAPort)) {
         usb_dwc_ll_hcfg_set_fsls_supp_only(hal->dev);
     }
 #endif
 }
-#endif
 
-esp_err_t startUsbInput()
+esp_err_t startUsbInput(bool fullLowSpeed)
 {
     connectedInterfaces = xQueueCreate(8, sizeof(hid_host_device_handle_t));
     if (!connectedInterfaces) {
@@ -289,26 +290,22 @@ esp_err_t startUsbInput()
     host.root_port_unpowered = true;
     host.intr_flags = ESP_INTR_FLAG_LOWMED;
     host.peripheral_map = 1u << usbAPort;
-#ifdef CONFIG_TAB5TRIS_USB_FULL_LOW_SPEED
 #ifdef USB_DWC_HAL_INIT_HAS_CONFIG
-    host.fsls_only = true;
-#endif
+    host.fsls_only = fullLowSpeed;
+#else
+    useFullLowSpeed = fullLowSpeed;
 #endif
     const auto result = usb_host_install(&host);
     if (result != ESP_OK) {
         vQueueDelete(connectedInterfaces);
         return result;
     }
-#ifdef CONFIG_TAB5TRIS_USB_FULL_LOW_SPEED
 #ifndef USB_DWC_HAL_INIT_HAS_CONFIG
     // ESP-IDF 5.5 exposes FSLSSupp through the low-level API. Set it before
     // enabling the root port so the first bus reset uses the selected mode.
-    usb_dwc_ll_hcfg_set_fsls_supp_only(USB_DWC_LL_GET_HW(usbAPort));
+    if (fullLowSpeed) usb_dwc_ll_hcfg_set_fsls_supp_only(USB_DWC_LL_GET_HW(usbAPort));
 #endif
-    ESP_LOGI(tag, "USB-A mode: full/low speed");
-#else
-    ESP_LOGI(tag, "USB-A mode: high speed enabled");
-#endif
+    ESP_LOGI(tag, "USB-A mode: %s", fullLowSpeed ? "full/low speed" : "high speed enabled");
 
     hid_host_driver_config_t config{};
     config.create_background_task = true;
