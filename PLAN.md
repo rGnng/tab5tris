@@ -25,7 +25,17 @@ Use a standard USB HID gamepad for mapping and a wired DualSense as the first ba
 
 Evaluate wireless after wired acceptance. The Tab5's ESP32-C6 supports BLE. Verify HCI over ESP-Hosted on the actual board and coprocessor firmware, then test a BLE HID-over-GATT pad. Read or subscribe to Battery Service when available and timestamp HID notifications for report rate. Bluetooth Classic controllers need a compatible USB receiver or separate radio. [ESP32-C6 Bluetooth support](https://docs.espressif.com/projects/esp-idf/en/stable/esp32c6/api-guides/bt-architecture/overview.html) · [ESP-Hosted](https://github.com/espressif/esp-hosted-mcu) · [Bluetooth Battery Service](https://www.bluetooth.com/specifications/specs/battery-service/)
 
-## 3. Build the low-latency path
+## 3. Japanese arcade-style power-on self-test screen
+
+Show `TAB5TRIS POWER-ON SELF-TEST` as soon as the panel can present. Use a black background, an original bitmap font, a compact build line, and aligned diagnostic rows with plain `CHECKING`, `OK`, `WARN`, and `FAIL` states. The main rows cover the panel, framebuffer setup, frame timing, USB-A host, gamepad, and Tab5 battery. Controller details include its measured report rate and battery status when available. Drive the rows from actual startup results. Bound the boot checks, allow startup with an unplugged controller or unavailable battery reading, and retain the result in the diagnostics menu. Advance to the title screen once boot checks finish.
+
+Use the staged rows and Tab5 display counters in `mpdtab5` as references. Its boot FPS display has a synthesized fallback. Use `DeckDS` as a reference for painting early, reporting actual subsystem outcomes, and recording handoff to the first main frame. Its startup frame counter records successful SDL presents. Use the original Tab5tris layout and measure hardware timing through the ESP-IDF display path. [mpdtab5 boot screen](https://github.com/rGnng/mpdtab5/blob/cb70a7d1bbf4959a3517ad19098a34c19047c6bb/app/ui/boot.c) · [mpdtab5 display diagnostics](https://github.com/rGnng/mpdtab5/blob/cb70a7d1bbf4959a3517ad19098a34c19047c6bb/firmware/README.md) · [DeckDS startup screen](https://github.com/rGnng/DeckDS/blob/2ce7d173e88306820ac54c7ebf952886371e5ca7/Native/src/startup.cpp) · [DeckDS startup and handoff](https://github.com/rGnng/DeckDS/blob/2ce7d173e88306820ac54c7ebf952886371e5ca7/Native/src/main.cpp)
+
+- **Panel refresh.** Timestamp a DSI event verified to occur once per refresh on the selected driver and panel. Report measured refresh Hz, longest interval, and sample count. Show `UNVERIFIED` while the timing source is unqualified or before enough samples arrive.
+- **Frame pacing.** During a bounded window, render an advancing frame ID and a flashing test patch through the same scanout path planned for gameplay. Track which frame reaches scanout at each expected presentation boundary. Report presented FPS, missed deadlines, unexpected repeats or skipped IDs, and worst frame gap. Keep gamepad reports/s on its own row.
+- **Hardware cross-check.** Qualify the timing source with GPIO traces and a photodiode on the test patch. Use a high-speed camera to read visible frame IDs when debugging repeats or skips. The boot run is the first check for refresh and pacing. Reuse the test in diagnostics for the longer stress run with gameplay, audio, and USB traffic.
+
+## 4. Build the low-latency path
 
 | Stage | Design |
 | --- | --- |
@@ -39,14 +49,14 @@ At 1280 × 720, two RGB565 scanout buffers consume about 3.52 MiB. At 60 Hz the 
 
 Measure refresh first. From the BSP's requested pixel clocks and porch totals, the nominal calculation gives about 48 Hz for ILI9881C and 57–58 Hz for ST7121/ST7123. Those are estimates from source, and effective clocks and shipped panel revisions need verification. For one displayed game frame per tick, qualify a stable 60 Hz mode within the actual panel's supported timings. If that mode is unavailable, preserve 60 Hz control logic, measure cadence mismatch, and report it as a limitation of that panel path. [Tab5 BSP display timings](https://github.com/espressif/esp-bsp/blob/master/bsp/m5stack_tab5/src/bsp_display.c)
 
-## 4. Hardware acceptance
+## 5. Hardware acceptance
 
-1. Flash the diagnostics build first. Record board and panel revision, actual refresh period, gamepad model and firmware, USB speed, idle and active report rates, charging and battery readings, and board current. Check boot with the pad already connected, hot-plug during play, a low battery controller, and battery-only and USB-C-powered operation.
+1. Flash the diagnostics build first. Verify the power-on self-test on a cold boot, with and without a controller, and check handoff to the title screen. Compare reported panel refresh and presented FPS against the optical test. Delay one test frame and confirm that the frame pacing check flags it. Record board and panel revision, actual refresh period, gamepad model and firmware, USB speed, idle and active report rates, charging and battery readings, and board current. Check hot-plug during play, a low battery controller, and battery-only and USB-C-powered operation.
 2. Instrument USB receive, input latch, simulation, render completion, and presentation with a bounded timestamp trace and GPIO markers. Use a repeatable controller button stimulus and a photodiode on a visible test patch to measure button-to-photon at fixed scan positions. Sweep the stimulus across the refresh cycle and report p50, p95, p99, and worst case for report-to-photon and button-to-photon. LCD scanout, pixel response, and the controller's own report cadence are physical parts of that measurement.
 3. Target zero missed presentation deadlines, zero unexpected repeats or skipped frame IDs, zero input overflows, and zero additional queued frames in a 30-minute stress run at a qualified refresh rate. Aim for no measurable frame phase jitter against the observed panel cadence. Report the instrument resolution, p99 phase error, and worst-case jitter even if the target is met. Every input eligible at the latch should affect the first frame it can safely reach. Test with rapid play, effects, audio, diagnostics enabled, and battery operation. Repeat with diagnostics disabled to quantify their overhead.
 4. Compare frame traces against Apotris for default and custom handling. Verify battery estimates and charging transitions independently of the input rate display. Publish the hardware results and distinguish measured controller and panel limits from firmware-added delay.
 
-## 5. License and source distribution
+## 6. License and source distribution
 
 Keep the upstream AGPLv3 text verbatim. Retain applicable upstream copyright and license notices, credit akouzoukos and contributors, and identify changed files and dates if adapting upstream code. Preserve applicable dependency notices and track provenance and license for each bundled font, graphic, and sound. Cite the relevant upstream commit in the build and release notes. [Upstream license](https://gitea.com/akouzoukos/apotris/src/commit/c0b7d1a5ca7475a429666632807d1e471b8d144b/LICENSE.txt)
 
