@@ -25,7 +25,8 @@ The runs below used the same Tab5 with an ST7121 panel, default Fast rendering, 
 | [Before the mosaic optimization](https://github.com/rGnng/tab5tris/commit/e3315fe) | First 65 s | 20 | 27.46 ms |
 | [After the mosaic optimization](https://github.com/rGnng/tab5tris/commit/af33a2b) | First 65 s | **0** | **12.88 ms** |
 | [Extended run](https://github.com/rGnng/tab5tris/commit/af33a2b) | 30 min 50 s | **0** | 13.62 ms |
-| [Soft DIP and battery HUD build](https://github.com/rGnng/tab5tris/commit/97eef16) | First 5 min 16 s | **0** | 13.04 ms |
+| [Soft DIP and battery HUD build](https://github.com/rGnng/tab5tris/commit/97eef16) | 20 min 33 s before reset | **0** | 13.68 ms |
+| Same firmware after reset | 3 min 30 s | **0** | 13.24 ms |
 
 The LCD scans out at 1280×720 in every mode. In **Fast**, Tilengine composes a 320×180 RGB565 scene and each pixel becomes a crisp 4×4 block. The CPU expands pixels along each portrait scanline and the ESP32-P4's 2D DMA repeats the scanlines. One core rasterizes the next band while the other transfers only changed 8×8 blocks into the back buffer. MIPI DSI uses two panel-sized buffers, and the game waits for a scanout DMA completion before reusing the old front buffer.
 
