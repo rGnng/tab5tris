@@ -70,6 +70,7 @@ TaskHandle_t displayTask;
 const char* renderScene;
 #ifdef CONFIG_TAB5TRIS_DEBUG_FPS
 extern "C" uint32_t tab5RasterCycles[5];
+extern "C" int tab5MosaicHeight;
 #endif
 void renderFrame();
 void displayWorker(void*);
@@ -455,6 +456,7 @@ void renderFrame()
     transferPending.store(true, std::memory_order_release);
 #ifdef CONFIG_TAB5TRIS_DEBUG_FPS
     std::fill_n(tab5RasterCycles, 5, 0);
+    tab5MosaicHeight = 0;
 #endif
     TLN_UpdateFrame(0);
     rasterDone = esp_timer_get_time();
@@ -473,6 +475,7 @@ void recordFrames(int64_t now, int64_t copyTime, size_t copied, const tab5tris::
     static size_t peakBytes;
 #ifdef CONFIG_TAB5TRIS_DEBUG_FPS
     static uint32_t peakCycles[5];
+    static int peakMosaicHeight;
 #endif
     static uint64_t bytesWritten;
     static unsigned submitted;
@@ -497,6 +500,7 @@ void recordFrames(int64_t now, int64_t copyTime, size_t copied, const tab5tris::
         peakBytes = copied;
 #ifdef CONFIG_TAB5TRIS_DEBUG_FPS
         std::copy_n(tab5RasterCycles, 5, peakCycles);
+        peakMosaicHeight = tab5MosaicHeight;
 #endif
     }
     if (++submitted == 288) {
@@ -512,9 +516,9 @@ void recordFrames(int64_t now, int64_t copyTime, size_t copied, const tab5tris::
                 peakBytes / 1024.0, peakRaster / 1000.0, peakTail / 1000.0);
 #ifdef CONFIG_TAB5TRIS_DEBUG_FPS
             const double cyclesPerMs = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ * 1000.0;
-            ESP_LOGI("apotris", "Raster breakdown ms %.2f background, %.2f sprites, %.2f foreground, %.2f priority sprites, %.2f tile cache",
+            ESP_LOGI("apotris", "Raster breakdown ms %.2f background, %.2f sprites, %.2f foreground, %.2f priority sprites, %.2f tile cache, mosaic height %d",
                 peakCycles[0] / cyclesPerMs, peakCycles[1] / cyclesPerMs, peakCycles[2] / cyclesPerMs,
-                peakCycles[3] / cyclesPerMs, peakCycles[4] / cyclesPerMs);
+                peakCycles[3] / cyclesPerMs, peakCycles[4] / cyclesPerMs, peakMosaicHeight);
 #endif
         }
         sampleStart = now;

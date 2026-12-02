@@ -262,6 +262,28 @@ tiled = tiled[:a_row] + """        scan.srcx = srcx;
 tiled = replace_once(tiled, "        xtile = (xtile + 1) % tilemap->cols;\n        scan.srcx = 0;",
                      "        if (++xtile == tilemap->cols) xtile = 0;\n        srcx = 0;")
 tiled = replace_once(tiled, "            int line = GetTilesetLine(tileset, tile_index, scan.srcy);\n            bool color_key = *(tileset->color_key + line);\n", "")
+tiled = replace_once(tiled, "static bool DrawTiledScanline(int nlayer, uint32_t* dstpixel, int nscan,\n"
+                     "                              int tx1, int tx2) {",
+                     """static bool drawTiledSpan(int nlayer, uint32_t* dstpixel, int nscan,
+                          int tx1, int tx2, ScanBlitPtr covered) {""")
+tiled = replace_once(tiled, "    const Layer* layer = (const Layer*)&engine->layers[nlayer];\n",
+                     """    const Layer* layer = (const Layer*)&engine->layers[nlayer];
+    const ScanBlitPtr layerBlit = layer->blitters[1];
+    const ScanBlitPtr tileBlit = covered ? covered : layerBlit;
+""")
+tiled = replace_once(tiled, "            uint32_t* dst = dstpixel;\n",
+                     "            uint32_t* dst = dstpixel;\n            ScanBlitPtr blit = tileBlit;\n")
+tiled = replace_once(tiled, "                dst = engine->priority;\n",
+                     "                dst = engine->priority;\n                blit = layerBlit;\n")
+tiled = replace_once(tiled, "            layer->blitters[1](srcpixel, palette, dst + x, width, scan.dx, 0,\n"
+                     "                               layer->blend);",
+                     "            blit(srcpixel, palette, dst + x, width, scan.dx, 0, layer->blend);")
+tiled += """static bool DrawTiledScanline(int nlayer, uint32_t* dstpixel, int nscan,
+                              int tx1, int tx2) {
+    return drawTiledSpan(nlayer, dstpixel, nscan, tx1, tx2, NULL);
+}
+
+"""
 draw = draw[:a] + tiled + draw[b:]
 a = draw.index("/* construct a raster row from sequential 8x8 tiles")
 b = draw.index("/* draw sprite scanline */", a)
@@ -304,6 +326,52 @@ draw = draw.replace("layer->palette->data[", "tab5Palette565(layer->palette)[")
 draw = draw.replace("palette->data[", "tab5Palette565(palette)[")
 draw = replace_once(draw, "const uint32_t* palette_data = palette->data;",
                     "const uint32_t* palette_data = tab5Palette565(palette);")
+# Keep one sample per mosaic block. The same samples are reused over the
+# block's height, including when a window cuts through a block.
+draw = replace_once(draw, "/* private prototypes */", """/* private prototypes */
+static bool DrawTiledScanline(int nlayer, uint32_t* dstpixel, int nscan, int tx1, int tx2);
+static bool drawTiledSpan(int nlayer, uint32_t* dstpixel, int nscan, int tx1, int tx2,
+                          ScanBlitPtr covered);""")
+draw = replace_once(draw, "    bool build_mosaic = false;", """    bool build_mosaic = false;
+    /* A 1x1 mosaic can paint tiles directly through a coverage-aware blitter. */
+    const bool direct_mosaic = layer->mosaic.w == 1 && layer->mosaic.h == 1 &&
+                               !window->invert && layer->draw == DrawTiledScanline;""")
+draw = replace_once(draw, "    /* determine target buffer */\n    if (layer->mosaic.h != 0) {",
+                     "    /* determine target buffer */\n    if (layer->mosaic.h != 0 && !direct_mosaic) {")
+draw = replace_once(draw, "    if (scan != NULL) {\n        if (!window->invert) {\n",
+                     """    if (scan != NULL) {
+        if (direct_mosaic) {
+            if (inside)
+                priority |= drawTiledSpan(nlayer, scan, line, window->x1, window->x2,
+                                          tab5SelectCoveredBlitter(layer->blend != NULL));
+        } else if (!window->invert) {
+""")
+a = draw.index("    /* build mosaic to linebuffer */")
+b = draw.index("    } else if (layer->mode >= MODE_TRANSFORM)", a)
+draw = draw[:a] + """    if (build_mosaic) {
+        const int size = layer->mosaic.w;
+        if (size == 1) {
+            memcpy(mosaic, engine->linebuffer, framewidth * sizeof(*mosaic));
+        } else {
+            uint32_t* sample = mosaic;
+            for (int x = 0; x < framewidth; x += size)
+                *sample++ = engine->linebuffer[x];
+        }
+    }
+
+    if (layer->mosaic.h != 0 && !direct_mosaic) {
+        const int size = layer->mosaic.w;
+        if (!window->invert) {
+            if (inside)
+                tab5BlitMosaic(mosaic, scan, window->x1, window->x2, size, layer->blend);
+        } else {
+            if (inside) {
+                tab5BlitMosaic(mosaic, scan, 0, windowwidth, size, layer->blend);
+                tab5BlitMosaic(mosaic, scan, window->x2, framewidth, size, layer->blend);
+            } else
+                tab5BlitMosaic(mosaic, scan, 0, framewidth, size, layer->blend);
+        }
+""" + draw[b:]
 draw = replace_once(draw, "    /* next scanline */\n    engine->dirty = false;",
                     "    tab5VideoLineReady(line);\n\n    /* next scanline */\n    engine->dirty = false;")
 # Measure the worst frame's compositor work in debug builds. The hardware
@@ -314,6 +382,7 @@ draw = """#ifdef ESP_PLATFORM
 #ifdef CONFIG_TAB5TRIS_DEBUG_FPS
 #include "esp_cpu.h"
 uint32_t tab5RasterCycles[5];
+int tab5MosaicHeight;
 #define TAB5_RASTER_START() uint32_t checkpoint = esp_cpu_get_cycle_count()
 #define TAB5_RASTER_END(section) do { \\
     const uint32_t now = esp_cpu_get_cycle_count(); \\
@@ -325,6 +394,12 @@ uint32_t tab5RasterCycles[5];
 #define TAB5_RASTER_END(section) ((void)0)
 #endif
 """ + draw
+draw = replace_once(draw, "    /* determine target buffer */", """#ifdef CONFIG_TAB5TRIS_DEBUG_FPS
+    if (line == 0 && layer->mosaic.h > tab5MosaicHeight)
+        tab5MosaicHeight = layer->mosaic.h;
+#endif
+
+    /* determine target buffer */""")
 draw = replace_once(draw, "bool DrawScanline(void) {\n", "bool DrawScanline(void) {\n    TAB5_RASTER_START();\n")
 for section, label in enumerate(("/* draw regular sprites */", "/* draw background layers with priority */",
                                  "/* draw sprites with priority */", "tab5VideoLineReady(line);", "/* next scanline */")):

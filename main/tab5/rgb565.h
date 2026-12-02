@@ -2,7 +2,12 @@
 #pragma once
 
 #include <stdint.h>
+#include "Blitters.h"
 #include "Palette.h"
+
+ScanBlitPtr tab5SelectCoveredBlitter(bool blend);
+void tab5BlitMosaic(const uint32_t* samples, uint32_t* dst, int first, int end,
+                   int size, uint8_t* blend);
 
 /* The compositor's scratch pixels keep one coverage bit. This distinguishes
  * opaque black from a transparent entry in the priority and mosaic buffers. */

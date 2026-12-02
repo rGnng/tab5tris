@@ -42,8 +42,8 @@ static inline uint32_t blend565(uint32_t fg, uint32_t bg, const uint8_t* table)
     return (bg & 0x10000) | ((red & 248) << 8) | ((green & 252) << 3) | (blue >> 3);
 }
 
-#define BLITTER(KEY, SCALE, BLEND)                                                         \
-static void blit_##KEY##SCALE##BLEND(uint8_t* src, TLN_Palette palette,                     \
+#define BLITTER(KEY, SCALE, BLEND, COVERED)                                                \
+static void blit_##KEY##SCALE##BLEND##COVERED(uint8_t* src, TLN_Palette palette,            \
                                     void* target, int width, int step, int offset,        \
                                     uint8_t* table)                                       \
 {                                                                                         \
@@ -54,56 +54,97 @@ static void blit_##KEY##SCALE##BLEND(uint8_t* src, TLN_Palette palette,         
         unsigned index = SCALE ? src[offset / (1 << FIXED_BITS)] : *src;                    \
         if (!KEY || index) {                                                              \
             uint32_t pixel = colors[index];                                               \
-            dst[x] = BLEND ? (compact ? blendMix75(pixel, dst[x])                          \
-                                      : blend565(pixel, dst[x], table)) : pixel;           \
+            if (!COVERED || (pixel & 0x10000))                                            \
+                dst[x] = BLEND ? (compact ? blendMix75(pixel, dst[x])                      \
+                                          : blend565(pixel, dst[x], table)) : pixel;      \
         }                                                                                 \
         if (SCALE) offset += step;                                                        \
         else src += step;                                                                 \
     }                                                                                     \
 }
 
-BLITTER(0, 0, 0)
-BLITTER(0, 0, 1)
-BLITTER(0, 1, 0)
-BLITTER(0, 1, 1)
-BLITTER(1, 0, 0)
-BLITTER(1, 0, 1)
-BLITTER(1, 1, 0)
-BLITTER(1, 1, 1)
+BLITTER(0, 0, 0, 0)
+BLITTER(0, 0, 1, 0)
+BLITTER(0, 1, 0, 0)
+BLITTER(0, 1, 1, 0)
+BLITTER(1, 0, 0, 0)
+BLITTER(1, 0, 1, 0)
+BLITTER(1, 1, 0, 0)
+BLITTER(1, 1, 1, 0)
+BLITTER(1, 0, 0, 1)
+BLITTER(1, 0, 1, 1)
 
 ScanBlitPtr SelectBlitter(bool key, bool scaling, bool blend)
 {
     static const ScanBlitPtr blitters[] = {
-        blit_000, blit_001, blit_010, blit_011,
-        blit_100, blit_101, blit_110, blit_111,
+        blit_0000, blit_0010, blit_0100, blit_0110,
+        blit_1000, blit_1010, blit_1100, blit_1110,
     };
     return blitters[(key << 2) | (scaling << 1) | blend];
 }
 
+ScanBlitPtr tab5SelectCoveredBlitter(bool blend)
+{
+    return blend ? blit_1011 : blit_1001;
+}
+
+static inline void fillSpan(uint32_t* dst, uint32_t pixel, int width, const uint8_t* blend)
+{
+    if (!blend) {
+        for (int x = 0; x < width; ++x) dst[x] = pixel;
+    } else if (blend == mix75) {
+        const uint8_t* red = mix75_5[(pixel >> 11) & 31];
+        const uint8_t* green = mix75_6[(pixel >> 5) & 63];
+        const uint8_t* blue = mix75_5[pixel & 31];
+        for (int x = 0; x < width; ++x) {
+            const uint32_t bg = dst[x];
+            dst[x] = (bg & 0x10000) | ((uint32_t)red[(bg >> 11) & 31] << 11) |
+                     ((uint32_t)green[(bg >> 5) & 63] << 5) | blue[bg & 31];
+        }
+    } else {
+        for (int x = 0; x < width; ++x) dst[x] = blend565(pixel, dst[x], blend);
+    }
+}
+
 void BlitColor(void* target, uint32_t color, int width, uint8_t* blend)
 {
-    uint32_t* dst = target;
-    const uint32_t pixel = tab5Pixel565(color);
-    if (blend) {
-        for (int x = 0; x < width; ++x) dst[x] = blend565(pixel, dst[x], blend);
+    fillSpan(target, tab5Pixel565(color), width, blend);
+}
+
+static inline void blitMasked(const uint32_t* src, uint32_t* dst, int width, const uint8_t* blend)
+{
+    if (!blend) {
+        for (int x = 0; x < width; ++x)
+            if (src[x] & 0x10000) dst[x] = src[x];
+    } else if (blend == mix75) {
+        for (int x = 0; x < width; ++x)
+            if (src[x] & 0x10000) dst[x] = blendMix75(src[x], dst[x]);
     } else {
-        for (int x = 0; x < width; ++x) dst[x] = pixel;
+        for (int x = 0; x < width; ++x)
+            if (src[x] & 0x10000) dst[x] = blend565(src[x], dst[x], blend);
     }
 }
 
 void Blit32_32(uint32_t* src, uint32_t* dst, int width, uint8_t* blend)
 {
-    for (int x = 0; x < width; ++x)
-        if (src[x] & 0x10000)
-            dst[x] = blend ? blend565(src[x], dst[x], blend) : src[x];
+    blitMasked(src, dst, width, blend);
 }
 
-void BlitMosaic(uint32_t* src, uint32_t* dst, int width, int size, uint8_t* blend)
+void tab5BlitMosaic(const uint32_t* samples, uint32_t* dst, int first, int end,
+                   int size, uint8_t* blend)
 {
-    for (int x = 0; x < width; x += size) {
-        const uint32_t pixel = src[x];
-        if (!(pixel & 0x10000)) continue;
-        for (int j = x; j < width && j - x < size; ++j)
-            dst[j] = blend ? blend565(pixel, dst[j], blend) : pixel;
+    if (size == 1) {
+        blitMasked(samples + first, dst + first, end - first, blend);
+        return;
+    }
+    const int block = first / size;
+    const uint32_t* sample = samples + block;
+    int next = (block + 1) * size;
+    for (int x = first; x < end; next += size) {
+        const int limit = next < end ? next : end;
+        const uint32_t pixel = *sample++;
+        if (pixel & 0x10000)
+            fillSpan(dst + x, pixel, limit - x, blend);
+        x = limit;
     }
 }
