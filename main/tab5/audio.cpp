@@ -66,7 +66,7 @@ public:
         if (!expander_ || now < nextPoll_) return;
         nextPoll_ = now + pollIntervalUs;
         uint32_t pins = 0;
-        const bool valid = esp_io_expander_get_level(expander_, headphoneDetect | BSP_SPEAKER_EN, &pins) == ESP_OK;
+        const bool valid = esp_io_expander_get_level(expander_, headphoneDetect, &pins) == ESP_OK;
         const bool unplugged = valid && !(pins & headphoneDetect);
         const int jackState = !valid ? -1 : unplugged ? 0 : 1;
         if (jackState != jackState_) {
@@ -78,25 +78,20 @@ public:
         } else if (!unpluggedSince_) {
             unpluggedSince_ = now;
         }
-        const bool speakerOn = unplugged && now - unpluggedSince_ >= speakerDelayUs;
-        // Both outputs share the DAC signal. Hold it quiet while the
-        // speaker amplifier shuts down, then resume playback on the jack.
-        if (!unplugged && valid && (pins & BSP_SPEAKER_EN) && !mutedUntil_ &&
-            esp_codec_dev_set_out_mute(codec_, true) == ESP_CODEC_DEV_OK)
-            mutedUntil_ = now + speakerDelayUs;
-        if (!valid || bool(pins & BSP_SPEAKER_EN) != speakerOn) {
-            if (esp_io_expander_set_level(expander_, BSP_SPEAKER_EN, speakerOn) != ESP_OK ||
-                esp_io_expander_get_level(expander_, BSP_SPEAKER_EN, &pins) != ESP_OK ||
-                bool(pins & BSP_SPEAKER_EN) != speakerOn) return;
+        const int speakerOn = unplugged && now - unpluggedSince_ >= speakerDelayUs;
+        // The input register does not report the speaker enable latch.
+        // Track successful writes so insertion always drives it low.
+        if (speakerOn != speakerOn_) {
+            if (!speakerOn && speakerOn_ == 1 &&
+                esp_codec_dev_set_out_mute(codec_, true) == ESP_CODEC_DEV_OK)
+                mutedUntil_ = now + speakerDelayUs;
+            if (esp_io_expander_set_level(expander_, BSP_SPEAKER_EN, speakerOn) != ESP_OK) return;
+            speakerOn_ = speakerOn;
+            ESP_LOGI("apotris", "Speaker amp %s", speakerOn ? "enabled" : "muted");
         }
         if (mutedUntil_ && now >= mutedUntil_ &&
             esp_codec_dev_set_out_mute(codec_, false) == ESP_CODEC_DEV_OK)
             mutedUntil_ = 0;
-        if (speakerOn != speakerOn_ || !reported_) {
-            speakerOn_ = speakerOn;
-            reported_ = true;
-            ESP_LOGI("apotris", "Speaker amp %s", speakerOn ? "enabled" : "muted");
-        }
     }
 
 private:
@@ -106,8 +101,7 @@ private:
     int64_t unpluggedSince_ = 0;
     int64_t mutedUntil_ = 0;
     int jackState_ = -2;
-    bool speakerOn_ = false;
-    bool reported_ = false;
+    int speakerOn_ = -1;
 };
 
 void mixer(void*)
