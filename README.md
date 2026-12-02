@@ -2,9 +2,48 @@
 
 An ESP32-P4 build of Apotris 4.2.0 for the M5Stack Tab5. It compiles the upstream game loop, title screen, modes and menus, and uses Tilengine with a 1280×720 panel output and selectable scene resolution. The Tab5 backend supplies USB input, frame timing, RGB565 MIPI-DSI output, and microSD saves.
 
+## Screenshots
+
+These 1280×720 captures use the Tab5 render paths with sample startup readings and the attract-mode bot.
+
+| Apotris title | Attract-mode gameplay |
+| --- | --- |
+| ![Apotris title screen with falling tetrominoes](docs/screenshots/apotris-title.png) | ![Attract mode with an active piece, hold slot, and next queue](docs/screenshots/attract-mode.png) |
+
+| Power-on self-test | Soft DIP |
+| --- | --- |
+| ![Power-on self-test with DSI and USB diagnostics](docs/screenshots/power-on-self-test.png) | ![Soft DIP settings with demo, rotation, USB and FPS options](docs/screenshots/soft-dip.png) |
+
+## Display performance
+
+**57.24 Hz at 1280×720 with zero missed scans across 105,903 refresh intervals.** The Tab5 ran Apotris attract mode for 30 minutes and 50 seconds. The slowest frame took 13.62 ms against the panel's 17.47 ms frame budget.
+
+The runs below used the same Tab5 with an ST7121 panel, default Fast rendering, and the FPS overlay enabled. Frame times measure rendering through submission, and missed scans come from the DSI framebuffer completion counter.
+
+| Firmware | Attract mode | Missed scans | Slowest frame |
+| --- | ---: | ---: | ---: |
+| [Before the mosaic optimization](https://github.com/rGnng/tab5tris/commit/e3315fe) | First 65 s | 20 | 27.46 ms |
+| [After the mosaic optimization](https://github.com/rGnng/tab5tris/commit/af33a2b) | First 65 s | **0** | **12.88 ms** |
+| [Extended run](https://github.com/rGnng/tab5tris/commit/af33a2b) | 30 min 50 s | **0** | 13.62 ms |
+| [Soft DIP and battery HUD build](https://github.com/rGnng/tab5tris/commit/97eef16) | First 5 min 16 s | **0** | 13.04 ms |
+
+The LCD scans out at 1280×720 in every mode. In **Fast**, Tilengine composes a 320×180 RGB565 scene and each pixel becomes a crisp 4×4 block. The CPU expands pixels along each portrait scanline and the ESP32-P4's 2D DMA repeats the scanlines. One core rasterizes the next band while the other transfers only changed 8×8 blocks into the back buffer. MIPI DSI uses two panel-sized buffers, and the game waits for a scanout DMA completion before reusing the old front buffer.
+
+The zone flash was the main source of missed deadlines. The Tab5 renderer now stores one sample per mosaic block, skips transparent runs, and draws the 1×1 step directly into the scanline. A 2,300-frame replay matched the original RGB565 output pixel for pixel.
+
+To reproduce the benchmark, select **Tab5tris → Render resolution → Fast** and **Enable FPS overlay by default and profile raster stages** in `idf.py menuconfig`. Install the build, keep demo mode and **FPS Display** enabled in Soft DIP, and start the serial monitor before launching Apotris. Replace the example port with your Tab5's USB-C serial device.
+
+```sh
+idf.py -p /dev/cu.usbmodemXXXX monitor --no-reset | tee tab5-frames.log
+```
+
+Leave attract mode running for at least 30 minutes after `Presenting game` appears. The `Frame submission game` lines report game FPS, panel refresh, missed scans, and the slowest frame in each measurement window.
+
+## Settings
+
 The Tab5 build preserves Apotris's artwork. **Settings → Tab5** controls panel brightness, output volume, and the font. Choose Original or Dot Matrix, which is based on public-domain Font8x8. The original sound effects play through the internal speaker or the 3.5 mm jack. Inserting a plug mutes the speaker and removing it restores the speaker.
 
-The LCD scans out at 1280×720 in every mode. The default Fast mode builds a 320×180 RGB565 scene and expands each pixel to a sharp 4×4 block. The ESP32-P4's 2D DMA repeats portrait scanlines and copies changed regions into the display buffers while the second core rasterizes the next band. Under **Tab5tris → Render resolution** in `idf.py menuconfig`, Balanced uses a 640×360 scene with 2× expansion and Native composes a 1280×720 scene with 32×32 tiles.
+Under **Tab5tris → Render resolution** in `idf.py menuconfig`, Balanced uses a 640×360 scene with 2× expansion and Native composes a 1280×720 scene with 32×32 tiles.
 
 The power-on self-test displays DSI refresh, frame pacing, and USB status before opening the Apotris title screen. Startup measurements are also available in the USB-C serial log.
 
@@ -12,7 +51,7 @@ Tap **Soft DIP**, press **X** on the keyboard, or press **Select** on the gamepa
 
 - **Demo Mode** controls the delay in seconds before attract mode. The default is 10 seconds. Turn it off to stay on the title screen.
 - **Demo Sound** scales attract-mode sound effects from Off to 100% of the current game sound level.
-- **Screen Rotation** selects 0° or 180°. The default is 180°.
+- **Screen Rotation** selects 0° or 180°. The default of 180° places the ¼-inch mounting thread at the bottom.
 - **USB Mode** selects full/low-speed compatibility or high speed on the next boot.
 - **FPS Display** toggles the overlay with presented game FPS and panel refresh.
 - **Auto Skip Self-Test** advances automatically after the test. With it off, tap Continue or press any key or button other than X on the keyboard or Select on the gamepad.
