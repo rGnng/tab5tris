@@ -6,7 +6,7 @@ The Tab5 build preserves Apotris's artwork. **Settings → Tab5** controls panel
 
 The LCD scans out at 1280×720 in every mode. The default Fast mode builds a 320×180 RGB565 scene and expands each pixel to a sharp 4×4 block. The ESP32-P4's 2D DMA repeats portrait scanlines and copies changed regions into the display buffers while the second core rasterizes the next band. Under **Tab5tris → Render resolution** in `idf.py menuconfig`, Balanced uses a 640×360 scene with 2× expansion and Native composes a 1280×720 scene with 32×32 tiles.
 
-The Japanese arcade-style power-on self-test reports DSI refresh and USB initialization before the Apotris title screen. Landscape defaults to 180°. Use **Tab5tris → Landscape display rotation** in `idf.py menuconfig` to change it.
+Tab5tris opens directly to the Apotris title screen. Startup diagnostics go to the USB-C serial log. Landscape defaults to 180°. Use **Tab5tris → Landscape display rotation** in `idf.py menuconfig` to change it.
 
 Enable **Tab5tris → Show live display FPS** in `idf.py menuconfig` for an upper-right overlay with displayed game FPS and measured panel refresh.
 

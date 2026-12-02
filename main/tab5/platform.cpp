@@ -338,6 +338,11 @@ esp_err_t runApotris(Display& panel)
     ESP_LOGI("apotris", "Framebuffer copy %s", dmaCopy ? "2D DMA repeated rows verified" : "CPU");
     if (xTaskCreatePinnedToCore(displayWorker, "apotris_video", 4096, nullptr, 5, &displayTask, 0) != pdPASS)
         return ESP_ERR_NO_MEM;
+    const auto scanout = display->scanout();
+    if (scanout.refreshes >= 2) {
+        ESP_LOGI("apotris", "DSI refresh %.2f Hz, longest interval %" PRIu32 " us",
+                 scanout.refreshHz(), scanout.longestUs);
+    }
     ESP_LOGI("apotris", "Starting Apotris %s", APOTRIS_VERSION);
 #ifdef CONFIG_TAB5TRIS_DEBUG_FPS
     ESP_LOGI("apotris", "Debug FPS overlay enabled");
