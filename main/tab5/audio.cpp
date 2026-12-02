@@ -42,9 +42,14 @@ constexpr int64_t speakerDelayUs = 100000;
 
 class JackSwitch {
 public:
-    void start()
+    void start(esp_codec_dev_handle_t codec)
     {
+        codec_ = codec;
         expander_ = bsp_io_expander_init();
+        // The BSP enables the amplifier when it opens the codec. Disable
+        // it before the first PCM write and before setting up jack sensing.
+        if (bsp_feature_enable(BSP_FEATURE_SPEAKER, false) != ESP_OK)
+            ESP_LOGW("apotris", "Could not mute the speaker during audio initialization");
         if (!expander_ ||
             esp_io_expander_set_dir(expander_, headphoneDetect, IO_EXPANDER_INPUT) != ESP_OK ||
             esp_io_expander_set_pullupdown(expander_, headphoneDetect, IO_EXPANDER_PULL_NONE) != ESP_OK) {
@@ -52,10 +57,6 @@ public:
             ESP_LOGW("apotris", "Headphone detection unavailable");
             return;
         }
-        // The BSP enables the speaker when opening the codec. Start muted
-        // until the jack has reported a stable unplugged state.
-        if (esp_io_expander_set_level(expander_, BSP_SPEAKER_EN, 0) != ESP_OK)
-            ESP_LOGW("apotris", "Could not mute the speaker during audio initialization");
         poll();
     }
 
@@ -64,22 +65,33 @@ public:
         const int64_t now = esp_timer_get_time();
         if (!expander_ || now < nextPoll_) return;
         nextPoll_ = now + pollIntervalUs;
-        uint32_t pins;
+        uint32_t pins = 0;
         const bool valid = esp_io_expander_get_level(expander_, headphoneDetect | BSP_SPEAKER_EN, &pins) == ESP_OK;
         const bool unplugged = valid && !(pins & headphoneDetect);
+        const int jackState = !valid ? -1 : unplugged ? 0 : 1;
+        if (jackState != jackState_) {
+            jackState_ = jackState;
+            ESP_LOGI("apotris", "3.5 mm jack %s", !valid ? "unreadable" : unplugged ? "unplugged" : "plugged in");
+        }
         if (!unplugged) {
             unpluggedSince_ = 0;
         } else if (!unpluggedSince_) {
             unpluggedSince_ = now;
         }
         const bool speakerOn = unplugged && now - unpluggedSince_ >= speakerDelayUs;
-        // Both outputs share the DAC signal on Tab5. Toggle only the
-        // separate speaker amplifier; the jack keeps receiving audio.
+        // Both outputs share the DAC signal. Hold it quiet while the
+        // speaker amplifier shuts down, then resume playback on the jack.
+        if (!unplugged && valid && (pins & BSP_SPEAKER_EN) && !mutedUntil_ &&
+            esp_codec_dev_set_out_mute(codec_, true) == ESP_CODEC_DEV_OK)
+            mutedUntil_ = now + speakerDelayUs;
         if (!valid || bool(pins & BSP_SPEAKER_EN) != speakerOn) {
             if (esp_io_expander_set_level(expander_, BSP_SPEAKER_EN, speakerOn) != ESP_OK ||
                 esp_io_expander_get_level(expander_, BSP_SPEAKER_EN, &pins) != ESP_OK ||
                 bool(pins & BSP_SPEAKER_EN) != speakerOn) return;
         }
+        if (mutedUntil_ && now >= mutedUntil_ &&
+            esp_codec_dev_set_out_mute(codec_, false) == ESP_CODEC_DEV_OK)
+            mutedUntil_ = 0;
         if (speakerOn != speakerOn_ || !reported_) {
             speakerOn_ = speakerOn;
             reported_ = true;
@@ -89,8 +101,11 @@ public:
 
 private:
     esp_io_expander_handle_t expander_ = nullptr;
+    esp_codec_dev_handle_t codec_ = nullptr;
     int64_t nextPoll_ = 0;
     int64_t unpluggedSince_ = 0;
+    int64_t mutedUntil_ = 0;
+    int jackState_ = -2;
     bool speakerOn_ = false;
     bool reported_ = false;
 };
@@ -108,7 +123,7 @@ void mixer(void*)
         return;
     }
     JackSwitch jack;
-    jack.start();
+    jack.start(speaker);
     int master = tab5Volume();
     esp_codec_dev_set_out_vol(speaker, master);
     std::array<Voice, 4> voices{};
