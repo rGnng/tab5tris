@@ -8,6 +8,32 @@
 static inline unsigned expand5(unsigned value) { return (value << 3) | (value >> 2); }
 static inline unsigned expand6(unsigned value) { return (value << 2) | (value >> 4); }
 
+/* Apotris uses this mix for translucent tile layers and sprites. Cache the
+ * quantized channel results so the hot path avoids three RGB888 lookups. */
+static uint8_t mix75_5[32][32];
+static uint8_t mix75_6[64][64];
+static const uint8_t* mix75;
+
+void tab5InitBlend565(void)
+{
+    mix75 = SelectBlendTable(BLEND_MIX75);
+    for (unsigned fg = 0; fg < 64; ++fg) {
+        for (unsigned bg = 0; bg < 64; ++bg) {
+            mix75_6[fg][bg] = blendfunc(mix75, expand6(fg), expand6(bg)) >> 2;
+            if (fg < 32 && bg < 32)
+                mix75_5[fg][bg] = blendfunc(mix75, expand5(fg), expand5(bg)) >> 3;
+        }
+    }
+}
+
+static inline uint32_t blendMix75(uint32_t fg, uint32_t bg)
+{
+    return (bg & 0x10000) |
+           ((uint32_t)mix75_5[(fg >> 11) & 31][(bg >> 11) & 31] << 11) |
+           ((uint32_t)mix75_6[(fg >> 5) & 63][(bg >> 5) & 63] << 5) |
+           mix75_5[fg & 31][bg & 31];
+}
+
 static inline uint32_t blend565(uint32_t fg, uint32_t bg, const uint8_t* table)
 {
     const unsigned red = blendfunc(table, expand5((fg >> 11) & 31), expand5((bg >> 11) & 31));
@@ -23,11 +49,13 @@ static void blit_##KEY##SCALE##BLEND(uint8_t* src, TLN_Palette palette,         
 {                                                                                         \
     const uint32_t* colors = tab5Palette565(palette);                                      \
     uint32_t* dst = target;                                                               \
+    const bool compact = BLEND && table == mix75;                                         \
     for (int x = 0; x < width; ++x) {                                                      \
         unsigned index = SCALE ? src[offset / (1 << FIXED_BITS)] : *src;                    \
         if (!KEY || index) {                                                              \
             uint32_t pixel = colors[index];                                               \
-            dst[x] = BLEND ? blend565(pixel, dst[x], table) : pixel;                       \
+            dst[x] = BLEND ? (compact ? blendMix75(pixel, dst[x])                          \
+                                      : blend565(pixel, dst[x], table)) : pixel;           \
         }                                                                                 \
         if (SCALE) offset += step;                                                        \
         else src += step;                                                                 \

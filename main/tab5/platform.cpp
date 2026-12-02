@@ -20,12 +20,18 @@
 #include "usb_input.hpp"
 
 #include "bsp/m5stack_tab5.h"
+#include "esp_cache.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "freertos/semphr.h"
 #include "font1tiles_bin.h"
 #include "tab5_dot_font_bin.h"
 #include "nvs_flash.h"
+
+extern "C" {
+#include "esp_async_fbcpy.h"
+}
 
 namespace {
 tab5tris::Display* display;
@@ -66,6 +72,93 @@ TaskHandle_t displayTask;
 const char* renderScene;
 void renderFrame();
 void displayWorker(void*);
+
+class ScanoutCopy {
+public:
+    bool start()
+    {
+        if constexpr (outputScale == 1) return false;
+        for (columns_ = 2; columns_ > 0; --columns_) {
+            space_ = static_cast<tab5tris::Pixel*>(heap_caps_aligned_alloc(64,
+                2 * columns_ * pixelsPerBlock * sizeof(tab5tris::Pixel), MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
+            if (space_) break;
+        }
+        if (!space_) return false;
+        done_ = xSemaphoreCreateBinary();
+        const esp_async_fbcpy_config_t config{};
+        if (done_ && esp_async_fbcpy_install(&config, &dma_) == ESP_OK) return true;
+        if (done_) vSemaphoreDelete(done_);
+        heap_caps_free(space_);
+        space_ = nullptr;
+        return false;
+    }
+
+    bool enabled() const { return dma_ != nullptr; }
+    int columnsPerCopy() const { return columns_; }
+
+    void prepare(tab5tris::Pixel* target)
+    {
+        ESP_ERROR_CHECK(esp_cache_msync(target, tab5tris::screenWidth * tab5tris::screenHeight *
+            sizeof(tab5tris::Pixel), ESP_CACHE_MSYNC_FLAG_DIR_M2C));
+    }
+
+    tab5tris::Pixel* staging() { return space_ + slot_ * columns_ * pixelsPerBlock; }
+
+    void flushOverlay(tab5tris::Pixel* target, int first, int end)
+    {
+        auto* pixels = target + first * tab5tris::screenHeight;
+        const auto bytes = (end - first) * tab5tris::screenHeight * sizeof(*pixels);
+        ESP_ERROR_CHECK(esp_cache_msync(pixels, bytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M |
+            ESP_CACHE_MSYNC_FLAG_INVALIDATE | ESP_CACHE_MSYNC_FLAG_UNALIGNED));
+    }
+
+    void copy(tab5tris::Pixel* target, int x, int y, int width, int height)
+    {
+        wait();
+        auto* source = staging();
+        ESP_ERROR_CHECK(esp_cache_msync(source, width * height * sizeof(*source),
+            ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED));
+        esp_async_fbcpy_trans_desc_t region{};
+        region.src_buffer = source;
+        region.dst_buffer = target;
+        region.src_buffer_size_x = width;
+        region.src_buffer_size_y = height;
+        region.dst_buffer_size_x = tab5tris::screenHeight;
+        region.dst_buffer_size_y = tab5tris::screenWidth;
+        region.dst_offset_x = x;
+        region.dst_offset_y = y;
+        region.copy_size_x = width;
+        region.copy_size_y = height;
+        region.pixel_format_unique_id.color_type_id = COLOR_TYPE_ID(COLOR_SPACE_RGB, COLOR_PIXEL_RGB565);
+        ESP_ERROR_CHECK(esp_async_fbcpy(dma_, &region, complete, done_));
+        busy_ = true;
+        slot_ ^= 1;
+    }
+
+    void wait()
+    {
+        if (!busy_) return;
+        ESP_ERROR_CHECK(xSemaphoreTake(done_, pdMS_TO_TICKS(100)) == pdTRUE ? ESP_OK : ESP_ERR_TIMEOUT);
+        busy_ = false;
+    }
+
+private:
+    static bool complete(esp_async_fbcpy_handle_t, esp_async_fbcpy_event_data_t*, void* data)
+    {
+        BaseType_t wake = pdFALSE;
+        xSemaphoreGiveFromISR(static_cast<SemaphoreHandle_t>(data), &wake);
+        return wake == pdTRUE;
+    }
+
+    static constexpr int pixelsPerBlock = stripLines * outputScale * stripsPerBand * stripLines * outputScale;
+    esp_async_fbcpy_handle_t dma_ = nullptr;
+    SemaphoreHandle_t done_ = nullptr;
+    tab5tris::Pixel* space_ = nullptr;
+    int columns_ = 0;
+    int slot_ = 0;
+    bool busy_ = false;
+};
+ScanoutCopy scanoutCopy;
 
 uint32_t packPreferences()
 {
@@ -151,6 +244,8 @@ esp_err_t runApotris(Display& panel)
     if (!rasterCache) return ESP_ERR_NO_MEM;
     display->clear(0);
     ESP_ERROR_CHECK(display->present());
+    const bool dmaCopy = scanoutCopy.start();
+    ESP_LOGI("apotris", "Framebuffer copy %s", dmaCopy ? "2D DMA" : "CPU");
     if (xTaskCreatePinnedToCore(displayWorker, "apotris_video", 4096, nullptr, 5, &displayTask, 0) != pdPASS)
         return ESP_ERR_NO_MEM;
     ESP_LOGI("apotris", "Starting Apotris %s", APOTRIS_VERSION);
@@ -207,21 +302,28 @@ extern "C" void tab5VideoLineReady(int line)
 }
 
 namespace {
-void copyDirtyBand(int band)
+size_t copyDirtyBand(int band, tab5tris::Pixel* dmaTarget)
 {
     using tab5tris::Pixel;
     alignas(16) Pixel row[tab5tris::screenHeight];
     auto* target = display->backBuffer();
     auto& dirty = dirtyStrips[display->backBufferIndex()][band];
     const int bandStart = band * stripsPerBand;
-    for (int column = 0; column < blocksPerStrip; ++column) {
+    size_t copied = 0;
+    for (int column = 0; column < blocksPerStrip;) {
         auto strips = dirty[column];
-        if (strips.none()) continue;
-        dirty[column].reset();
+        if (strips.none()) { ++column; continue; }
+        int columns = 1;
+        if (dmaTarget) {
+            while (columns < scanoutCopy.columnsPerCopy() && column + columns < blocksPerStrip &&
+                   dirty[column + columns] == strips)
+                ++columns;
+        }
+        for (int i = 0; i < columns; ++i) dirty[column + i].reset();
         const int left = column * stripLines;
-        const int physicalFirst = (flipLandscape ? tab5hd::width - left - stripLines : left) * outputScale;
-        display->canvas().markColumnsDirty(physicalFirst, physicalFirst + stripLines * outputScale);
-        const auto* source = rasterCache + column * stripsPerFrame;
+        const int logicalColumns = columns * stripLines;
+        const int physicalFirst = (flipLandscape ? tab5hd::width - left - logicalColumns : left) * outputScale;
+        display->canvas().markColumnsDirty(physicalFirst, physicalFirst + logicalColumns * outputScale);
         for (int first = 0; first < stripsPerBand;) {
             if (!strips[first]) { ++first; continue; }
             int end = first + 1;
@@ -230,19 +332,31 @@ void copyDirtyBand(int band)
             const int y1 = std::min((bandStart + end) * stripLines, tab5hd::height);
             const int offset = (flipLandscape ? y0 : tab5hd::height - y1) * outputScale;
             const auto bytes = (y1 - y0) * outputScale * sizeof(Pixel);
-            for (int x = 0; x < stripLines; ++x) {
+            copied += bytes * outputScale * logicalColumns;
+            const int rowWidth = (y1 - y0) * outputScale;
+            for (int x = 0; x < logicalColumns; ++x) {
+                const auto* source = rasterCache + (column + x / stripLines) * stripsPerFrame;
+                const int rowOffset = (flipLandscape ? logicalColumns - 1 - x : x) * outputScale;
+                auto* expanded = dmaTarget ? scanoutCopy.staging() + rowOffset * rowWidth : row;
                 for (int y = y0; y < y1; ++y) {
                     const int position = (flipLandscape ? y - y0 : y1 - 1 - y) * outputScale;
-                    std::fill_n(row + position, outputScale, source[y / stripLines].columns[x][y % stripLines]);
+                    std::fill_n(expanded + position, outputScale, source[y / stripLines].columns[x % stripLines][y % stripLines]);
                 }
-                const int line = physicalFirst + (flipLandscape ? stripLines - 1 - x : x) * outputScale;
-                auto* dst = target + line * tab5tris::screenHeight + offset;
-                for (int copy = 0; copy < outputScale; ++copy)
-                    std::memcpy(dst + copy * tab5tris::screenHeight, row, bytes);
+                if (dmaTarget) {
+                    for (int copy = 1; copy < outputScale; ++copy)
+                        std::memcpy(expanded + copy * rowWidth, expanded, bytes);
+                } else {
+                    auto* dst = target + (physicalFirst + rowOffset) * tab5tris::screenHeight + offset;
+                    for (int copy = 0; copy < outputScale; ++copy)
+                        std::memcpy(dst + copy * tab5tris::screenHeight, row, bytes);
+                }
             }
+            if (dmaTarget) scanoutCopy.copy(dmaTarget, offset, physicalFirst, rowWidth, logicalColumns * outputScale);
             first = end;
         }
+        column += columns;
     }
+    return copied;
 }
 
 void renderFrame()
@@ -260,11 +374,12 @@ void renderFrame()
     xTaskNotifyGive(displayTask);
 }
 
-void recordFrames(int64_t now, int64_t copyTime, const tab5tris::Scanout& scanout)
+void recordFrames(int64_t now, int64_t copyTime, size_t copied, const tab5tris::Scanout& scanout)
 {
     static int64_t sampleStart = now;
     static uint32_t sampleBoundary = scanout.boundaries;
     static int64_t composeTime, transferTime, longest;
+    static uint64_t bytesWritten;
     static unsigned submitted;
     static const char* lastScene;
     if (renderScene != lastScene) {
@@ -272,29 +387,33 @@ void recordFrames(int64_t now, int64_t copyTime, const tab5tris::Scanout& scanou
         sampleStart = now;
         sampleBoundary = scanout.boundaries;
         composeTime = transferTime = longest = 0;
+        bytesWritten = 0;
         submitted = 0;
         ESP_LOGI("apotris", "Presenting %s (%dx%d RGB565 scene, 1280x720 scanout)",
                  renderScene, tab5hd::width, tab5hd::height);
     }
     composeTime += rasterDone - renderStarted - outputTime;
     transferTime += outputTime + copyTime;
+    bytesWritten += copied;
     longest = std::max(longest, now - renderStarted);
     if (++submitted == 288) {
         const uint32_t boundaries = scanout.boundaries - sampleBoundary;
         const uint32_t missed = boundaries > submitted - 1 ? boundaries - (submitted - 1) : 0;
         ESP_LOGI("apotris", "Frame submission %s %.2f fps, panel %.2f Hz, %" PRIu32
-                 " missed scans, raster %.2f ms, scanout writes %.2f ms, max %.2f ms", renderScene,
+                 " missed scans, raster %.2f ms, scanout writes %.2f ms, %.0f KiB/frame, max %.2f ms", renderScene,
                  (submitted - 1) * 1000000.0 / (now - sampleStart), scanout.refreshHz(), missed,
-                 composeTime / (1000.0 * submitted), transferTime / (1000.0 * submitted), longest / 1000.0);
+                 composeTime / (1000.0 * submitted), transferTime / (1000.0 * submitted),
+                 bytesWritten / (1024.0 * submitted), longest / 1000.0);
         sampleStart = now;
         sampleBoundary = scanout.boundaries;
         composeTime = transferTime = longest = 0;
+        bytesWritten = 0;
         submitted = 1;
     }
 }
 
 #ifdef CONFIG_TAB5TRIS_DEBUG_FPS
-void drawFpsOverlay()
+bool drawFpsOverlay()
 {
     using namespace tab5tris;
     const auto scanout = display->scanout();
@@ -319,36 +438,51 @@ void drawFpsOverlay()
     auto& canvas = display->canvas();
     auto& backRevision = painted[display->backBufferIndex()];
     if (backRevision == revision && (canvas.firstColumn() >= first + width || canvas.endColumn() <= first))
-        return;
+        return false;
+    if (scanoutCopy.enabled()) canvas.resetDirty();
     canvas.rect(left, 12, width, 24, rgb(8, 14, 20));
     canvas.text(left + 8, 17, 2, rgb(225, 246, 235), text);
     backRevision = revision;
+    return true;
 }
 #endif
 
 void displayWorker(void*)
 {
+    bool prepared[2]{};
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         if (!transferPending.load(std::memory_order_acquire)) continue;
         int64_t copyTime = 0;
+        size_t copied = 0;
+        auto* dmaTarget = scanoutCopy.enabled() ? display->backBuffer() : nullptr;
+        if (dmaTarget && !prepared[display->backBufferIndex()]) {
+            scanoutCopy.prepare(dmaTarget);
+            prepared[display->backBufferIndex()] = true;
+        }
         for (int band = 0; band < bandsPerFrame; ++band) {
             while (publishedBands.load(std::memory_order_acquire) <= band)
                 ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
             const auto started = esp_timer_get_time();
-            copyDirtyBand(band);
+            copied += copyDirtyBand(band, dmaTarget);
             copyTime += esp_timer_get_time() - started;
         }
+        const auto waiting = esp_timer_get_time();
+        scanoutCopy.wait();
+        copyTime += esp_timer_get_time() - waiting;
 #ifdef CONFIG_TAB5TRIS_DEBUG_FPS
-        drawFpsOverlay();
+        if (drawFpsOverlay() && dmaTarget)
+            scanoutCopy.flushOverlay(dmaTarget, display->canvas().firstColumn(), display->canvas().endColumn());
 #endif
+        // DMA writes are already in PSRAM. Only the CPU overlay needed cache sync.
+        if (dmaTarget) display->canvas().resetDirty();
         // An unchanged back buffer can differ from the visible buffer.
         if (display->canvas().firstColumn() >= display->canvas().endColumn())
             display->canvas().markColumnsDirty(0, 1);
         const auto submitting = esp_timer_get_time();
         ESP_ERROR_CHECK(display->submit());
         const auto now = esp_timer_get_time();
-        recordFrames(now, copyTime + now - submitting, display->scanout());
+        recordFrames(now, copyTime + now - submitting, copied, display->scanout());
         transferPending.store(false, std::memory_order_release);
         xTaskNotifyGive(gameTask);
     }

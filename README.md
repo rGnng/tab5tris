@@ -4,7 +4,7 @@ An ESP32-P4 build of Apotris 4.2.0 for the M5Stack Tab5. It compiles the upstrea
 
 The Tab5 build preserves Apotris's artwork. **Settings → Tab5** controls panel brightness, output volume, and the font. Choose Original or Dot Matrix, which is based on public-domain Font8x8. The original sound effects play through the internal speaker or the 3.5 mm jack. Inserting a plug mutes the speaker and removing it restores the speaker.
 
-The LCD scans out at 1280×720 in every mode. The default Fast mode builds a 320×180 RGB565 scene and expands each pixel to a sharp 4×4 block. It caches the expanded scene in both display buffers and rewrites tiles whose content changed. Under **Tab5tris → Render resolution** in `idf.py menuconfig`, Balanced uses a 640×360 scene with 2× expansion and Native composes a 1280×720 scene with 32×32 tiles.
+The LCD scans out at 1280×720 in every mode. The default Fast mode builds a 320×180 RGB565 scene and expands each pixel to a sharp 4×4 block. The ESP32-P4's 2D DMA copies changed regions into the display buffers while the second core rasterizes the next band. Under **Tab5tris → Render resolution** in `idf.py menuconfig`, Balanced uses a 640×360 scene with 2× expansion and Native composes a 1280×720 scene with 32×32 tiles.
 
 The Japanese arcade-style power-on self-test reports DSI refresh and USB initialization before the Apotris title screen. Landscape defaults to 180°. Use **Tab5tris → Landscape display rotation** in `idf.py menuconfig` to change it.
 

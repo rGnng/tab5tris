@@ -88,7 +88,9 @@ renderer = replace_once(renderer, "Tile tiles[TILEMAP_SIZE * TILEMAP_SIZE];",
 renderer = replace_once(renderer, "    onVBlank();\n\n    showFPS();\n\n    TLN_UpdateFrame(0);\n\n    updateWindow(framebuffer);",
                         "    onVBlank();\n    tab5WaitTick();")
 renderer = replace_once(renderer, "TLN_Init(SCREEN_WIDTH, SCREEN_HEIGHT, 4, 128, 0);",
-                        "if (!TLN_Init(tab5hd::width, tab5hd::height, 4, 128, 0)) std::abort();")
+                        "if (!TLN_Init(tab5hd::width, tab5hd::height, 4, 128, 0)) std::abort();\n"
+                        "    tab5InitBlend565();\n    tab5ActiveSprites = 0;")
+renderer = 'extern "C" void tab5InitBlend565();\nstatic int tab5ActiveSprites;\n' + renderer
 renderer = replace_once(renderer, "    TLN_SetRenderTarget(framebuffer, 4 * SCREEN_WIDTH);\n", "")
 renderer = replace_once(renderer, "TLN_CreateTileset(512, 8, 8,",
                         "TLN_CreateTileset(512, tab5hd::tile, tab5hd::tile,")
@@ -115,6 +117,43 @@ renderer = replace_once(renderer, "TLN_SetLayerWindow(layerInfo[layer].id, x1 + 
 renderer = replace_once(renderer, "TLN_SetLayerMosaic(i, sx, sy)", "TLN_SetLayerMosaic(i, sx * tab5hd::scale, sy * tab5hd::scale)")
 renderer = replace_once(renderer, "const int top = offsety + 164 + shift;", "const int top = (offsety + 164 + shift) * tab5hd::scale;")
 renderer = replace_once(renderer, "gradientTable[line]", "gradientTable[line / tab5hd::scale]")
+
+# Slots are sorted by the same priority and reverse OBJ order every draw.
+# Keep existing slots enabled and update only changed transforms. Palette and
+# atlas contents are mutable in place and require no slot reconfiguration.
+a = renderer.index("void showSprites(int n) {")
+b = renderer.index("        spriteData[counter].x =", a)
+renderer = renderer[:a] + """void showSprites(int n) {
+    uint8_t spriteList[128];
+    int count = 0;
+    for (int priority = 4; priority >= 1; --priority) {
+        for (int i = 127; i >= 0; --i) {
+            const auto& sprite = obj_buffer[i];
+            if (sprite.enabled && sprite.priority == priority && sprite.id >= 0 &&
+                sprite.id < 128 && obj_buffer[sprite.id].enabled)
+                spriteList[count++] = sprite.id;
+        }
+    }
+
+    static unsigned char previous[128][sizeof(OBJ_ATTR)];
+    static int previousX, previousY;
+    static bool previousBlend;
+    const bool globalsChanged = previousX != offsetx || previousY != offsety || previousBlend != blendSprites;
+    previousX = offsetx;
+    previousY = offsety;
+    previousBlend = blendSprites;
+    int counter = 0;
+    for (; counter < count; ++counter) {
+        const auto* sprite = &obj_buffer[spriteList[counter]];
+        if (counter < tab5ActiveSprites && !globalsChanged &&
+            std::memcmp(previous[counter], sprite, sizeof(*sprite)) == 0)
+            continue;
+        std::memcpy(previous[counter], sprite, sizeof(*sprite));
+
+""" + renderer[b:]
+renderer = replace_once(renderer, "        counter++;\n    }\n}\n\nvoid loadPalette(",
+                        "    }\n    for (int i = count; i < tab5ActiveSprites; ++i) TLN_DisableSprite(i);\n"
+                        "    tab5ActiveSprites = count;\n}\n\nvoid loadPalette(")
 
 # RGB15 stores red in the low bits. Tilengine stores ARGB8888. Give both
 # conversions an explicit channel order and avoid the SDL backend's swaps.
@@ -196,6 +235,34 @@ write("renderer.cpp", renderer)
 # Tilengine's 1D-mapped sprites read each atlas tile consecutively. Customize
 # the tile stride and scanline scratch space for 32x32 textures.
 draw = (tilengine / "src/Draw.c").read_text()
+# Use a row pointer for ordinary tilemaps. Scrolling a layer without column
+# offsets needs one vertical wrap per scanline. Advance the horizontal tile
+# with a bounds check instead of dividing again at each tile.
+a = draw.index("static bool DrawTiledScanline(")
+b = draw.index("/* draw scanline of tiled background with scaling */", a)
+tiled = draw[a:b]
+tiled = replace_once(tiled, "    scan.srcx = xpos & tileset->hmask;", """    int srcx = xpos & tileset->hmask;
+    const int ypos = (layer->vstart + nscan) % layer->height;
+    const int source_row = ypos >> tileset->vshift;
+    const int pixel_row = ypos & tileset->vmask;
+    Tile* row = &tilemap->tiles[source_row * tilemap->cols];""")
+a_row = tiled.index("        /* column offset: update ypos */")
+b_row = tiled.index("        /* get effective tile width */", a_row)
+tiled = tiled[:a_row] + """        scan.srcx = srcx;
+        scan.srcy = pixel_row;
+        TLN_Tile tile = &row[xtile];
+        if (layer->column) {
+            int shifted = (ypos + layer->column[column]) % layer->height;
+            if (shifted < 0) shifted += layer->height;
+            tile = &tilemap->tiles[(shifted >> tileset->vshift) * tilemap->cols + xtile];
+            scan.srcy = shifted & tileset->vmask;
+        }
+
+""" + tiled[b_row:]
+tiled = replace_once(tiled, "        xtile = (xtile + 1) % tilemap->cols;\n        scan.srcx = 0;",
+                     "        if (++xtile == tilemap->cols) xtile = 0;\n        srcx = 0;")
+tiled = replace_once(tiled, "            int line = GetTilesetLine(tileset, tile_index, scan.srcy);\n            bool color_key = *(tileset->color_key + line);\n", "")
+draw = draw[:a] + tiled + draw[b:]
 a = draw.index("/* construct a raster row from sequential 8x8 tiles")
 b = draw.index("/* draw sprite scanline */", a)
 draw = draw[:a] + """/* Build a scanline from the sprite atlas' consecutively stored tiles. */
