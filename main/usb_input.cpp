@@ -146,6 +146,11 @@ void hidEvent(hid_host_device_handle_t handle, hid_host_interface_event_t event,
     } else {
         interfaceEvent(handle, event, context);
     }
+    if (event == HID_HOST_INTERFACE_EVENT_DISCONNECTED) {
+        const auto error = hid_host_device_close(handle);
+        if (error != ESP_OK)
+            ESP_LOGW(tag, "Close disconnected HID interface: %s", esp_err_to_name(error));
+    }
 }
 
 void setupInterface(hid_host_device_handle_t handle)
@@ -225,7 +230,6 @@ void setupInterface(hid_host_device_handle_t handle)
 
     if (const auto error = hid_host_device_start(handle); error != ESP_OK) {
         ESP_LOGW(tag, "Start HID interface %u: %s", params.iface_num, esp_err_to_name(error));
-        hidEvent(handle, HID_HOST_INTERFACE_EVENT_DISCONNECTED, nullptr);
         hid_host_device_close(handle);
         return;
     }
