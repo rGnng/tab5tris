@@ -22,8 +22,8 @@ idf_component_register(
         ${apotris_game} ${tilengine_core}
     EMBED_FILES "${APOTRIS_GENERATED}/effects.pcm"
     INCLUDE_DIRS "." "tab5" "${APOTRIS_GENERATED}" "${tilengine_SOURCE_DIR}/include" "${apotris_SOURCE_DIR}/include"
-    PRIV_INCLUDE_DIRS "${tilengine_SOURCE_DIR}/src" "$ENV{IDF_PATH}/components/esp_lcd/priv_include"
-    PRIV_REQUIRES esp_timer esp_lcd esp_driver_ppa esp_driver_i2c esp_app_format esp_mm hal nvs_flash
+    PRIV_INCLUDE_DIRS "${tilengine_SOURCE_DIR}/src"
+    PRIV_REQUIRES esp_timer esp_lcd esp_driver_ppa esp_driver_i2c esp_app_format esp_mm esp_hw_support hal nvs_flash
 )
 if(CONFIG_TAB5TRIS_DETAIL_NATIVE)
     set(tab5_scene_scale 4)

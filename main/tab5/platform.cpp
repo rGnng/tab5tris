@@ -23,15 +23,13 @@
 #include "esp_cache.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_private/dma2d.h"
 #include "esp_timer.h"
 #include "freertos/semphr.h"
 #include "font1tiles_bin.h"
 #include "tab5_dot_font_bin.h"
 #include "nvs_flash.h"
-
-extern "C" {
-#include "esp_async_fbcpy.h"
-}
+#include "soc/dma2d_channel.h"
 
 namespace {
 tab5tris::Display* display;
@@ -75,25 +73,32 @@ void displayWorker(void*);
 
 class ScanoutCopy {
 public:
-    bool start()
+    bool start(tab5tris::Pixel* target)
     {
         if constexpr (outputScale == 1) return false;
-        for (columns_ = 2; columns_ > 0; --columns_) {
+        for (columns_ = 8; columns_ > 0; columns_ /= 2) {
             space_ = static_cast<tab5tris::Pixel*>(heap_caps_aligned_alloc(64,
                 2 * columns_ * pixelsPerBlock * sizeof(tab5tris::Pixel), MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
             if (space_) break;
         }
         if (!space_) return false;
         done_ = xSemaphoreCreateBinary();
-        const esp_async_fbcpy_config_t config{};
-        if (done_ && esp_async_fbcpy_install(&config, &dma_) == ESP_OK) return true;
+        tx_ = static_cast<dma2d_descriptor_t*>(heap_caps_aligned_alloc(64,
+            columns_ * stripLines * outputScale * sizeof(*tx_), MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
+        transfer_ = static_cast<dma2d_trans_t*>(heap_caps_calloc(1, dma2d_get_trans_elm_size(), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+        const dma2d_pool_config_t config{};
+        if (done_ && tx_ && transfer_ && dma2d_acquire_pool(&config, &pool_) == ESP_OK && verify(target))
+            return true;
+        if (pool_) dma2d_release_pool(pool_);
+        pool_ = nullptr;
         if (done_) vSemaphoreDelete(done_);
         heap_caps_free(space_);
-        space_ = nullptr;
+        heap_caps_free(tx_);
+        heap_caps_free(transfer_);
         return false;
     }
 
-    bool enabled() const { return dma_ != nullptr; }
+    bool enabled() const { return pool_ != nullptr; }
     int columnsPerCopy() const { return columns_; }
 
     void prepare(tab5tris::Pixel* target)
@@ -115,24 +120,7 @@ public:
     void copy(tab5tris::Pixel* target, int x, int y, int width, int height)
     {
         wait();
-        auto* source = staging();
-        ESP_ERROR_CHECK(esp_cache_msync(source, width * height * sizeof(*source),
-            ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED));
-        esp_async_fbcpy_trans_desc_t region{};
-        region.src_buffer = source;
-        region.dst_buffer = target;
-        region.src_buffer_size_x = width;
-        region.src_buffer_size_y = height;
-        region.dst_buffer_size_x = tab5tris::screenHeight;
-        region.dst_buffer_size_y = tab5tris::screenWidth;
-        region.dst_offset_x = x;
-        region.dst_offset_y = y;
-        region.copy_size_x = width;
-        region.copy_size_y = height;
-        region.pixel_format_unique_id.color_type_id = COLOR_TYPE_ID(COLOR_SPACE_RGB, COLOR_PIXEL_RGB565);
-        ESP_ERROR_CHECK(esp_async_fbcpy(dma_, &region, complete, done_));
-        busy_ = true;
-        slot_ ^= 1;
+        ESP_ERROR_CHECK(enqueue(target, x, y, width, height));
     }
 
     void wait()
@@ -143,15 +131,110 @@ public:
     }
 
 private:
-    static bool complete(esp_async_fbcpy_handle_t, esp_async_fbcpy_event_data_t*, void* data)
+    esp_err_t enqueue(tab5tris::Pixel* target, int x, int y, int width, int height)
+    {
+        auto* source = staging();
+        ESP_ERROR_CHECK(esp_cache_msync(source, width * height * sizeof(*source),
+            ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED));
+        const int scanlines = height * outputScale;
+        const int bytesPerRow = width * sizeof(*source);
+        // Reuse each source row for all of its physical scanlines. The
+        // destination descriptor scatters the stream into the portrait panel.
+        for (int line = 0; line < scanlines; ++line) {
+            auto& desc = tx_[line];
+            desc = {};
+            desc.buffer = source + line / outputScale * width;
+            desc.vb_size = desc.hb_length = bytesPerRow;
+            desc.owner = DMA2D_DESCRIPTOR_BUFFER_OWNER_DMA;
+            desc.suc_eof = line == scanlines - 1;
+            desc.next = desc.suc_eof ? nullptr : &tx_[line + 1];
+        }
+        rx_ = {};
+        rx_.buffer = target;
+        rx_.ha_length = tab5tris::screenHeight;
+        rx_.va_size = tab5tris::screenWidth;
+        rx_.hb_length = width;
+        rx_.vb_size = scanlines;
+        rx_.x = x;
+        rx_.y = y;
+        rx_.pbyte = DMA2D_DESCRIPTOR_PBYTE_2B0_PER_PIXEL;
+        rx_.dma2d_en = rx_.suc_eof = 1;
+        rx_.owner = DMA2D_DESCRIPTOR_BUFFER_OWNER_DMA;
+        ESP_ERROR_CHECK(esp_cache_msync(tx_, scanlines * sizeof(*tx_),
+            ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED));
+        ESP_ERROR_CHECK(esp_cache_msync(&rx_, sizeof(rx_), ESP_CACHE_MSYNC_FLAG_DIR_C2M |
+            ESP_CACHE_MSYNC_FLAG_INVALIDATE | ESP_CACHE_MSYNC_FLAG_UNALIGNED));
+        const dma2d_trans_config_t config{
+            .tx_channel_num = 1, .rx_channel_num = 1,
+            .channel_flags = DMA2D_CHANNEL_FUNCTION_FLAG_SIBLING,
+            .on_job_picked = startTransfer, .user_config = this,
+        };
+        const auto result = dma2d_enqueue(pool_, &config, transfer_);
+        if (result != ESP_OK) return result;
+        slot_ ^= 1;
+        busy_ = true;
+        return ESP_OK;
+    }
+
+    bool verify(tab5tris::Pixel* target)
+    {
+        constexpr int width = 32, height = 4;
+        constexpr int x = 32, y = 16;
+        for (int i = 0; i < width * height; ++i) staging()[i] = uint16_t(0x5284 + i * 17);
+        prepare(target);
+        if (enqueue(target, x, y, width, height) != ESP_OK) return false;
+        if (xSemaphoreTake(done_, pdMS_TO_TICKS(100)) != pdTRUE) {
+            if (dma2d_dequeue(pool_, transfer_) == ESP_ERR_NOT_FOUND) {
+                bool yield = false;
+                ESP_ERROR_CHECK(dma2d_force_end(transfer_, &yield));
+            }
+            busy_ = false;
+            return false;
+        }
+        busy_ = false;
+        for (int row = 0; row < height * outputScale; ++row) {
+            auto* out = target + (y + row) * tab5tris::screenHeight + x;
+            if (out[-1] || out[width]) return false;
+            for (int i = 0; i < width; ++i) {
+                if (out[i] != uint16_t(0x5284 + (row / outputScale * width + i) * 17)) return false;
+            }
+        }
+        return true;
+    }
+
+    static bool startTransfer(uint32_t, const dma2d_trans_channel_info_t* channels, void* data)
+    {
+        auto& self = *static_cast<ScanoutCopy*>(data);
+        dma2d_channel_handle_t tx = nullptr, rx = nullptr;
+        for (int i = 0; i < 2; ++i) {
+            if (channels[i].dir == DMA2D_CHANNEL_DIRECTION_TX) tx = channels[i].chan;
+            else rx = channels[i].chan;
+        }
+        const dma2d_trigger_t from{DMA2D_TRIG_PERIPH_M2M, SOC_DMA2D_TRIG_PERIPH_M2M_TX};
+        const dma2d_trigger_t to{DMA2D_TRIG_PERIPH_M2M, SOC_DMA2D_TRIG_PERIPH_M2M_RX};
+        dma2d_connect(tx, &from);
+        dma2d_connect(rx, &to);
+        dma2d_rx_event_callbacks_t callbacks{.on_recv_eof = complete};
+        dma2d_register_rx_event_callbacks(rx, &callbacks, self.done_);
+        dma2d_set_desc_addr(tx, reinterpret_cast<intptr_t>(self.tx_));
+        dma2d_set_desc_addr(rx, reinterpret_cast<intptr_t>(&self.rx_));
+        dma2d_start(tx);
+        dma2d_start(rx);
+        return false;
+    }
+
+    static bool complete(dma2d_channel_handle_t, dma2d_event_data_t*, void* data)
     {
         BaseType_t wake = pdFALSE;
         xSemaphoreGiveFromISR(static_cast<SemaphoreHandle_t>(data), &wake);
         return wake == pdTRUE;
     }
 
-    static constexpr int pixelsPerBlock = stripLines * outputScale * stripsPerBand * stripLines * outputScale;
-    esp_async_fbcpy_handle_t dma_ = nullptr;
+    static constexpr int pixelsPerBlock = stripLines * stripsPerBand * stripLines * outputScale;
+    alignas(64) dma2d_descriptor_t rx_{};
+    dma2d_pool_handle_t pool_ = nullptr;
+    dma2d_descriptor_t* tx_ = nullptr;
+    dma2d_trans_t* transfer_ = nullptr;
     SemaphoreHandle_t done_ = nullptr;
     tab5tris::Pixel* space_ = nullptr;
     int columns_ = 0;
@@ -244,8 +327,12 @@ esp_err_t runApotris(Display& panel)
     if (!rasterCache) return ESP_ERR_NO_MEM;
     display->clear(0);
     ESP_ERROR_CHECK(display->present());
-    const bool dmaCopy = scanoutCopy.start();
-    ESP_LOGI("apotris", "Framebuffer copy %s", dmaCopy ? "2D DMA" : "CPU");
+    const bool dmaCopy = scanoutCopy.start(display->backBuffer());
+    if constexpr (outputScale > 1) {
+        display->clear(0);
+        ESP_ERROR_CHECK(display->present());
+    }
+    ESP_LOGI("apotris", "Framebuffer copy %s", dmaCopy ? "2D DMA repeated rows verified" : "CPU");
     if (xTaskCreatePinnedToCore(displayWorker, "apotris_video", 4096, nullptr, 5, &displayTask, 0) != pdPASS)
         return ESP_ERR_NO_MEM;
     ESP_LOGI("apotris", "Starting Apotris %s", APOTRIS_VERSION);
@@ -336,22 +423,19 @@ size_t copyDirtyBand(int band, tab5tris::Pixel* dmaTarget)
             const int rowWidth = (y1 - y0) * outputScale;
             for (int x = 0; x < logicalColumns; ++x) {
                 const auto* source = rasterCache + (column + x / stripLines) * stripsPerFrame;
-                const int rowOffset = (flipLandscape ? logicalColumns - 1 - x : x) * outputScale;
+                const int rowOffset = flipLandscape ? logicalColumns - 1 - x : x;
                 auto* expanded = dmaTarget ? scanoutCopy.staging() + rowOffset * rowWidth : row;
                 for (int y = y0; y < y1; ++y) {
                     const int position = (flipLandscape ? y - y0 : y1 - 1 - y) * outputScale;
                     std::fill_n(expanded + position, outputScale, source[y / stripLines].columns[x % stripLines][y % stripLines]);
                 }
-                if (dmaTarget) {
-                    for (int copy = 1; copy < outputScale; ++copy)
-                        std::memcpy(expanded + copy * rowWidth, expanded, bytes);
-                } else {
-                    auto* dst = target + (physicalFirst + rowOffset) * tab5tris::screenHeight + offset;
+                if (!dmaTarget) {
+                    auto* dst = target + (physicalFirst + rowOffset * outputScale) * tab5tris::screenHeight + offset;
                     for (int copy = 0; copy < outputScale; ++copy)
                         std::memcpy(dst + copy * tab5tris::screenHeight, row, bytes);
                 }
             }
-            if (dmaTarget) scanoutCopy.copy(dmaTarget, offset, physicalFirst, rowWidth, logicalColumns * outputScale);
+            if (dmaTarget) scanoutCopy.copy(dmaTarget, offset, physicalFirst, rowWidth, logicalColumns);
             first = end;
         }
         column += columns;
@@ -379,6 +463,8 @@ void recordFrames(int64_t now, int64_t copyTime, size_t copied, const tab5tris::
     static int64_t sampleStart = now;
     static uint32_t sampleBoundary = scanout.boundaries;
     static int64_t composeTime, transferTime, longest;
+    static int64_t peakRaster, peakTail;
+    static size_t peakBytes;
     static uint64_t bytesWritten;
     static unsigned submitted;
     static const char* lastScene;
@@ -395,7 +481,12 @@ void recordFrames(int64_t now, int64_t copyTime, size_t copied, const tab5tris::
     composeTime += rasterDone - renderStarted - outputTime;
     transferTime += outputTime + copyTime;
     bytesWritten += copied;
-    longest = std::max(longest, now - renderStarted);
+    if (now - renderStarted > longest) {
+        longest = now - renderStarted;
+        peakRaster = rasterDone - renderStarted;
+        peakTail = now - rasterDone;
+        peakBytes = copied;
+    }
     if (++submitted == 288) {
         const uint32_t boundaries = scanout.boundaries - sampleBoundary;
         const uint32_t missed = boundaries > submitted - 1 ? boundaries - (submitted - 1) : 0;
@@ -404,6 +495,9 @@ void recordFrames(int64_t now, int64_t copyTime, size_t copied, const tab5tris::
                  (submitted - 1) * 1000000.0 / (now - sampleStart), scanout.refreshHz(), missed,
                  composeTime / (1000.0 * submitted), transferTime / (1000.0 * submitted),
                  bytesWritten / (1024.0 * submitted), longest / 1000.0);
+        if (missed)
+            ESP_LOGI("apotris", "Slowest frame %.0f KiB, %.2f ms through raster, %.2f ms after raster",
+                peakBytes / 1024.0, peakRaster / 1000.0, peakTail / 1000.0);
         sampleStart = now;
         sampleBoundary = scanout.boundaries;
         composeTime = transferTime = longest = 0;
