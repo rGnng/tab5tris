@@ -65,6 +65,7 @@ public:
     esp_err_t submit();
     esp_err_t present();
     Scanout scanout();
+    bool usingPpa() const { return accelerator_ != nullptr; }
 
 private:
     static bool frameDone(esp_lcd_panel_handle_t, esp_lcd_dpi_panel_event_data_t*, void* context);
