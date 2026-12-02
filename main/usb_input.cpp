@@ -6,14 +6,19 @@
 
 #include "bsp/m5stack_tab5.h"
 #include "esp_log.h"
+#include "keyboard_hid.hpp"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#include "hal/usb_dwc_hal.h"
+#include "sdkconfig.h"
 #include "usb/hid_host.h"
+#include "usb/usb_host.h"
 
 namespace tab5tris {
 namespace {
 constexpr auto tag = "usb_input";
+constexpr unsigned usbAPort = 0;
 QueueHandle_t connectedInterfaces;
 portMUX_TYPE readingLock = portMUX_INITIALIZER_UNLOCKED;
 GamepadReading reading;
@@ -21,88 +26,50 @@ hid_host_device_handle_t active;
 KeyboardReading keyboard;
 hid_host_device_handle_t activeKeyboard;
 
-uint16_t keyForUsage(uint8_t usage)
-{
-    switch (usage) {
-        case 0x50: return Left;
-        case 0x4f: return Right;
-        case 0x51: return Down;
-        case 0x52: case 0x1b: return RotateClockwise;   // Up or X
-        case 0x1d: return RotateAnticlockwise;          // Z
-        case 0x2c: return Drop;                         // Space
-        case 0x06: return Hold;                         // C
-        case 0x28: case 0x58: return Play;              // Enter or keypad Enter
-        case 0x29: return Pause;                        // Esc
-        case 0x15: return Reset;                        // R
-        default: return 0;
-    }
-}
+KeyboardLayout keyboardLayout;
+std::array<uint16_t, 256> keyboardReportStates;
+bool bootKeyboard;
 
-void keyboardEvent(hid_host_device_handle_t handle, hid_host_interface_event_t event, void*)
+void keyboardEvent(hid_host_device_handle_t handle, hid_host_interface_event_t event)
 {
     if (event == HID_HOST_INTERFACE_EVENT_DISCONNECTED) {
         portENTER_CRITICAL(&readingLock);
-        if (handle == activeKeyboard) {
-            activeKeyboard = nullptr;
-            keyboard = {};
-        }
+        activeKeyboard = nullptr;
+        keyboard = {};
         portEXIT_CRITICAL(&readingLock);
+        ESP_LOGI(tag, "Keyboard disconnected");
         return;
     }
     if (event != HID_HOST_INTERFACE_EVENT_INPUT_REPORT) {
         return;
     }
-    std::array<uint8_t, 8> data{};
+    std::array<uint8_t, 128> data{};
     size_t length = 0;
-    if (hid_host_device_get_raw_input_report_data(handle, data.data(), data.size(), &length) != ESP_OK ||
-        length != data.size()) {
+    if (hid_host_device_get_raw_input_report_data(handle, data.data(), data.size(), &length) != ESP_OK) {
         return;
     }
     uint16_t held = 0;
-    for (size_t i = 2; i < data.size(); ++i) {
-        if (data[i] >= 1 && data[i] <= 3) {
-            // The keyboard is reporting rollover or a report error.
-            return;
+    uint8_t id = 0;
+    const bool decoded = bootKeyboard ? decodeBootKeyboard(data.data(), length, held) :
+                         keyboardLayout.decode(data.data(), length, id, held);
+    if (!decoded) {
+        return;
+    }
+    if (!bootKeyboard) {
+        keyboardReportStates[id] = held;
+        held = 0;
+        for (size_t i = 0; i < keyboardLayout.size; ++i) {
+            held |= keyboardReportStates[keyboardLayout.fields[i].reportId];
         }
-        held |= keyForUsage(data[i]);
     }
     portENTER_CRITICAL(&readingLock);
-    if (handle == activeKeyboard) {
-        keyboard.keys.pressed |= held & ~keyboard.keys.held;
-        keyboard.keys.held = held;
-    }
+    keyboard.keys.pressed |= held & ~keyboard.keys.held;
+    keyboard.keys.held = held;
+    const bool first = keyboard.reports++ == 0;
     portEXIT_CRITICAL(&readingLock);
-}
-
-void setupKeyboard(hid_host_device_handle_t handle)
-{
-    portENTER_CRITICAL(&readingLock);
-    const bool connected = keyboard.connected;
-    portEXIT_CRITICAL(&readingLock);
-    if (connected) {
-        return;
+    if (first) {
+        ESP_LOGI(tag, "First keyboard input report, %zu bytes", length);
     }
-    hid_host_device_config_t config{};
-    config.callback = keyboardEvent;
-    if (hid_host_device_open(handle, &config) != ESP_OK) {
-        return;
-    }
-    const auto protocol = hid_class_request_set_protocol(handle, HID_REPORT_PROTOCOL_BOOT);
-    if (protocol != ESP_OK) {
-        ESP_LOGW(tag, "Keyboard boot protocol: %s", esp_err_to_name(protocol));
-        hid_host_device_close(handle);
-        return;
-    }
-    portENTER_CRITICAL(&readingLock);
-    activeKeyboard = handle;
-    keyboard.connected = true;
-    portEXIT_CRITICAL(&readingLock);
-    if (hid_host_device_start(handle) != ESP_OK) {
-        hid_host_device_close(handle);
-        keyboardEvent(handle, HID_HOST_INTERFACE_EVENT_DISCONNECTED, nullptr);
-        return;
-    }
-    ESP_LOGI(tag, "USB boot keyboard connected");
 }
 
 bool gamepadDescriptor(const uint8_t* desc, size_t length)
@@ -192,46 +159,99 @@ void interfaceEvent(hid_host_device_handle_t handle, hid_host_interface_event_t 
     portEXIT_CRITICAL(&readingLock);
 }
 
+void hidEvent(hid_host_device_handle_t handle, hid_host_interface_event_t event, void* context)
+{
+    portENTER_CRITICAL(&readingLock);
+    const bool isKeyboard = activeKeyboard == handle;
+    portEXIT_CRITICAL(&readingLock);
+    if (isKeyboard) {
+        keyboardEvent(handle, event);
+    } else {
+        interfaceEvent(handle, event, context);
+    }
+}
+
 void setupInterface(hid_host_device_handle_t handle)
 {
     hid_host_dev_params_t params{};
     if (hid_host_device_get_params(handle, &params) != ESP_OK) {
         return;
     }
-    if (params.proto == HID_PROTOCOL_KEYBOARD && params.sub_class == HID_SUBCLASS_BOOT_INTERFACE) {
-        setupKeyboard(handle);
+    const bool keyboardBootInterface = params.proto == HID_PROTOCOL_KEYBOARD &&
+                                       params.sub_class == HID_SUBCLASS_BOOT_INTERFACE;
+    if (!keyboardBootInterface && params.proto != HID_PROTOCOL_NONE) {
         return;
     }
-    if (params.proto != HID_PROTOCOL_NONE || readGamepad().connected) {
-        return;
-    }
+
     hid_host_device_config_t config{};
-    config.callback = interfaceEvent;
-    if (hid_host_device_open(handle, &config) != ESP_OK) {
+    config.callback = hidEvent;
+    if (const auto error = hid_host_device_open(handle, &config); error != ESP_OK) {
+        ESP_LOGW(tag, "Open HID interface %u: %s", params.iface_num, esp_err_to_name(error));
         return;
     }
+
+    hid_host_dev_info_t info{};
+    hid_host_get_device_info(handle, &info);
+    ESP_LOGI(tag, "HID %04x:%04x interface %u, protocol %u, subclass %u",
+             info.VID, info.PID, params.iface_num, params.proto, params.sub_class);
 
     size_t length = 0;
     const auto* descriptor = hid_host_get_report_descriptor(handle, &length);
-    if (!descriptor || !gamepadDescriptor(descriptor, length)) {
-        hid_host_device_close(handle);
-        return;
+    const auto layout = parseKeyboard(descriptor, length);
+    bool useBoot = false;
+    if (keyboardBootInterface && layout.size == 0) {
+        const auto protocol = hid_class_request_set_protocol(handle, HID_REPORT_PROTOCOL_BOOT);
+        useBoot = protocol == ESP_OK;
+        if (!useBoot) {
+            ESP_LOGW(tag, "Keyboard boot protocol: %s", esp_err_to_name(protocol));
+        }
+        if (useBoot) {
+            hid_class_request_set_idle(handle, 0, 0);
+        }
     }
-    hid_host_dev_info_t info{};
-    hid_host_get_device_info(handle, &info);
-    portENTER_CRITICAL(&readingLock);
-    active = handle;
-    reading.vendor = info.VID;
-    reading.product = info.PID;
-    reading.connected = true;
-    portEXIT_CRITICAL(&readingLock);
+    const bool useKeyboard = useBoot || layout.size != 0;
+    const bool usePad = !useKeyboard && descriptor && gamepadDescriptor(descriptor, length);
 
-    if (hid_host_device_start(handle) != ESP_OK) {
+    portENTER_CRITICAL(&readingLock);
+    const bool claimKeyboard = useKeyboard && !activeKeyboard;
+    const bool claimPad = usePad && !active;
+    if (claimKeyboard) {
+        keyboardLayout = layout;
+        keyboardReportStates.fill(0);
+        bootKeyboard = useBoot;
+        activeKeyboard = handle;
+        keyboard = {};
+        keyboard.connected = true;
+    } else if (claimPad) {
+        active = handle;
+        reading.vendor = info.VID;
+        reading.product = info.PID;
+        reading.connected = true;
+    }
+    portEXIT_CRITICAL(&readingLock);
+    if (!claimKeyboard && !claimPad) {
         hid_host_device_close(handle);
-        interfaceEvent(handle, HID_HOST_INTERFACE_EVENT_DISCONNECTED, nullptr);
         return;
     }
-    ESP_LOGI(tag, "USB HID pad %04x:%04x", info.VID, info.PID);
+
+    if (const auto error = hid_host_device_start(handle); error != ESP_OK) {
+        ESP_LOGW(tag, "Start HID interface %u: %s", params.iface_num, esp_err_to_name(error));
+        hidEvent(handle, HID_HOST_INTERFACE_EVENT_DISCONNECTED, nullptr);
+        hid_host_device_close(handle);
+        return;
+    }
+    ESP_LOGI(tag, "USB %s connected", claimKeyboard ? (useBoot ? "boot keyboard" : "report keyboard") : "gamepad");
+}
+
+void hostEvents(void*)
+{
+    while (true) {
+        uint32_t flags = 0;
+        if (usb_host_lib_handle_events(portMAX_DELAY, &flags) == ESP_OK &&
+            (flags & USB_HOST_LIB_EVENT_FLAGS_NO_CLIENTS)) {
+            usb_host_device_free_all();
+        }
+    }
 }
 
 void worker(void*)
@@ -251,17 +271,51 @@ void driverEvent(hid_host_device_handle_t handle, hid_host_driver_event_t event,
 }
 }
 
+#ifdef CONFIG_TAB5TRIS_USB_FULL_LOW_SPEED
+extern "C" void __real_usb_dwc_hal_core_soft_reset(usb_dwc_hal_context_t* hal);
+
+extern "C" void __wrap_usb_dwc_hal_core_soft_reset(usb_dwc_hal_context_t* hal)
+{
+    __real_usb_dwc_hal_core_soft_reset(hal);
+#ifndef USB_DWC_HAL_INIT_HAS_CONFIG
+    // A disconnect can reset the controller and clear its host configuration.
+    if (hal->dev == USB_DWC_LL_GET_HW(usbAPort)) {
+        usb_dwc_ll_hcfg_set_fsls_supp_only(hal->dev);
+    }
+#endif
+}
+#endif
+
 esp_err_t startUsbInput()
 {
     connectedInterfaces = xQueueCreate(8, sizeof(hid_host_device_handle_t));
     if (!connectedInterfaces) {
         return ESP_ERR_NO_MEM;
     }
-    const esp_err_t result = bsp_usb_host_start(BSP_USB_HOST_POWER_MODE_USB_DEV, true);
+    usb_host_config_t host{};
+    host.root_port_unpowered = true;
+    host.intr_flags = ESP_INTR_FLAG_LOWMED;
+    host.peripheral_map = 1u << usbAPort;
+#ifdef CONFIG_TAB5TRIS_USB_FULL_LOW_SPEED
+#ifdef USB_DWC_HAL_INIT_HAS_CONFIG
+    host.fsls_only = true;
+#endif
+#endif
+    const auto result = usb_host_install(&host);
     if (result != ESP_OK) {
         vQueueDelete(connectedInterfaces);
         return result;
     }
+#ifdef CONFIG_TAB5TRIS_USB_FULL_LOW_SPEED
+#ifndef USB_DWC_HAL_INIT_HAS_CONFIG
+    // ESP-IDF 5.5 exposes FSLSSupp through the low-level API. Set it before
+    // enabling the root port so the first bus reset uses the selected mode.
+    usb_dwc_ll_hcfg_set_fsls_supp_only(USB_DWC_LL_GET_HW(usbAPort));
+#endif
+    ESP_LOGI(tag, "USB-A mode: full/low speed");
+#else
+    ESP_LOGI(tag, "USB-A mode: high speed enabled");
+#endif
 
     hid_host_driver_config_t config{};
     config.create_background_task = true;
@@ -269,19 +323,30 @@ esp_err_t startUsbInput()
     config.stack_size = 4096;
     config.core_id = 0;
     config.callback = driverEvent;
-    const esp_err_t installed = hid_host_install(&config);
+    const auto installed = hid_host_install(&config);
     if (installed != ESP_OK) {
+        usb_host_uninstall();
         vQueueDelete(connectedInterfaces);
         return installed;
     }
-    if (xTaskCreatePinnedToCore(worker, "usb_gamepad", 4096, nullptr, 4, nullptr, 0) != pdPASS) {
-        // Preserve the queue if the host can't uninstall while enumerating.
-        if (hid_host_uninstall() == ESP_OK) {
-            vQueueDelete(connectedInterfaces);
+
+    TaskHandle_t handler = nullptr;
+    if (xTaskCreatePinnedToCore(worker, "usb_input", 6144, nullptr, 4, &handler, 0) != pdPASS ||
+        xTaskCreatePinnedToCore(hostEvents, "usb_events", 4096, nullptr, 9, nullptr, 0) != pdPASS) {
+        if (handler) {
+            vTaskDelete(handler);
         }
+        hid_host_uninstall();
+        usb_host_uninstall();
+        vQueueDelete(connectedInterfaces);
         return ESP_ERR_NO_MEM;
     }
-    return ESP_OK;
+
+    const auto power = bsp_feature_enable(BSP_FEATURE_USB, true);
+    if (power != ESP_OK) {
+        return power;
+    }
+    return usb_host_lib_set_root_port_power(true);
 }
 
 GamepadReading readGamepad()

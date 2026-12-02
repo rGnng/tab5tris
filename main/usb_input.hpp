@@ -17,6 +17,7 @@ struct GamepadReading {
 };
 
 struct KeyboardReading {
+    uint32_t reports = 0;
     Keys keys;
     bool connected = false;
 };

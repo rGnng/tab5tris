@@ -153,7 +153,7 @@ void tile(Canvas& canvas, int x, int y, int size, Pixel color)
 }
 
 void drawGame(Display& display, const Game& game, const Post& post, const Scanout& initial,
-              const GamepadReading& pad, int reportRate, bool keyboardConnected,
+              const GamepadReading& pad, int reportRate, const KeyboardReading& keyboard,
               int64_t now, bool firstPaint)
 {
     auto& canvas = display.canvas();
@@ -230,11 +230,15 @@ void drawGame(Display& display, const Game& game, const Post& post, const Scanou
     }
 
     canvas.rect(872, 420, 366, 188, black);
-    if (game.automatic()) {
-        canvas.text(872, 428, 2, keyboardConnected ? mint : muted,
-                    keyboardConnected ? "ENTER TO PLAY" : "CONNECT USB KEYBOARD");
-    } else if (!keyboardConnected) {
-        canvas.text(872, 428, 2, warning, "RECONNECT USB KEYBOARD");
+    if (post.usb != ESP_OK) {
+        canvas.text(872, 428, 2, warning, "USB-A HOST FAILED");
+    } else if (!keyboard.connected) {
+        canvas.text(872, 428, 2, muted, game.automatic() ? "CONNECT USB KEYBOARD" : "RECONNECT USB KEYBOARD");
+    } else if (game.automatic()) {
+        canvas.text(872, 428, 2, mint, "ENTER TO PLAY");
+        if (keyboard.reports == 0) {
+            canvas.text(872, 457, 2, muted, "WAITING FOR KEY REPORT");
+        }
     } else {
         canvas.text(872, 428, 2, paper, "ARROWS MOVE / SOFT DROP");
         canvas.text(872, 457, 2, paper, "UP / X / Z ROTATE");
@@ -328,7 +332,7 @@ esp_err_t run()
         }
         hadKeyboard = keyboard.connected;
         game.update(now, keyboard.keys);
-        drawGame(display, game, post, initial, pad, reportRate, keyboard.connected, now, initialFrames > 0);
+        drawGame(display, game, post, initial, pad, reportRate, keyboard, now, initialFrames > 0);
         initialFrames = std::max(0, initialFrames - 1);
         result = display.present();
         if (result != ESP_OK) {
