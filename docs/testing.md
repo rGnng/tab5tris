@@ -15,11 +15,11 @@ ctest --test-dir build/host-tests --output-on-failure
 | Area | Automated checks |
 | --- | --- |
 | Game rules | Seeded spawn and seven-bag, left press and release, DAS/ARR, both quarter-turns, hold lockout, hard drop, line clear, score, Sprint victory, timed-mode expiry, and Zone activation. |
-| Offline modes | Navigate the real title and Play menus into Marathon, Sprint, Dig, Ultra, Blitz, Combo, Survival, Classic, Master, Death, Zen, CPU Battle, and Training. Verify the selected ruleset advances and places pieces. |
-| Menus and game lifecycle | Open the settings pages, editors, stats, links, and credits. Exercise pause and resume, adjust Tab5 brightness and volume, switch fonts, and quit through the main menu. |
-| Rendering and attract mode | Check reference RGB565 pixels for the title, attract mode, and Zone flashes. Verify that disabling the demo leaves the title active. |
+| Offline modes | Navigate the main and Play menus into Marathon, Sprint, Dig, Ultra, Blitz, Combo, Survival, Classic, Master, Death, Zen, CPU Battle, and Training. Verify the selected ruleset advances and places pieces. |
+| Menus and game lifecycle | Open the settings pages, editors, stats, links, and credits. Exercise pause and resume, adjust brightness and volume, switch fonts, and verify that Quit leaves the menu active. |
+| Rendering and attract mode | Check reference RGB565 pixels for the main menu, attract mode, and Zone flashes. Verify direct menu startup, demo-off behavior, and the return from attract mode. |
 | Keyboard and gamepad | Decode boot and report keyboards, X and Select, gamepad hats, extra buttons, battery telemetry, and malformed reports. |
-| Soft DIP | Drive the actual menu against test storage. Check touch in both orientations, keyboard and gamepad entry, continuation inputs, Button Test, save and reload, and cancel. |
+| Soft DIP | Drive the actual menu against test storage. Check touch in both orientations, keyboard and gamepad entry, continuation inputs, Button Test, save and reload, cancel, and the default charging behavior with older records. |
 | Tablet battery | Feed the actual monitor emulated INA226 reads for absent, charging, idle, discharging, and stale ADC states. Check qualification and percentage. |
 
 Add deterministic cases as regressions are found. Good next cases include rotation kicks and T-spins, top-out and restart, alternate mode rules, remapping, replay playback, and save migrations. A seeded input run should report its seed and the first failing tick. Keep pixel checks tied to known fixtures so an art change can be reviewed independently of a rule change.
@@ -39,7 +39,7 @@ ssh "$TAB5_LOG_HOST" 'cat ~/tab5-migration/logs/latest-tab5-soak.log' |
   python3 tests/audit_scanout.py - --minimum-seconds 28800 --panel-hz 57.24
 ```
 
-The command returns a JSON report and exits with an error for missed scans, refresh changes, frame overruns, gaps within a scene, firmware resets, crashes, underruns, or too little gameplay. Normal changes between attract mode and the title are accepted.
+The command returns a JSON report and exits with an error for missed scans, refresh changes, frame overruns, gaps within a scene, firmware resets, crashes, underruns, or too little gameplay. Normal transitions between the main menu and attract mode are accepted.
 
 ## Extend automation to the physical controls and outputs
 

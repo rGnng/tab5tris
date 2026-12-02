@@ -31,6 +31,7 @@ int reachedMenu = -1;
 int pauseFrame = -1;
 int pausedTimer;
 int resumeFrame = -1;
+int quitConfirmedAt = -1;
 bool requestedPause;
 bool passed;
 bool leavingOptions;
@@ -93,10 +94,17 @@ uint32_t selectOption(const SimpleListScene& list, std::string_view option)
 
 uint32_t scriptedKeys()
 {
-    if (test == "attract" || test == "demo_off") return 0;
+    if (test == "attract")
+        return frame >= 2300 && dynamic_cast<GameScene*>(scene) ? KEY_CONFIRM : 0;
+    if (test == "demo_off") return frame == 216 ? KEY_B : 0;
     if (const auto* menu = dynamic_cast<MainMenuScene*>(scene)) {
         if (test == "options") return selectOption(*menu, "Settings");
-        if (test == "quit") return selectOption(*menu, "Quit");
+        if (test == "quit") {
+            if (quitConfirmedAt >= 0) return 0;
+            const auto key = selectOption(*menu, "Quit");
+            if (key == KEY_CONFIRM) quitConfirmedAt = frame;
+            return key;
+        }
         if (test == "menu") return selectOption(*menu, mainMenuTarget() ? target : "Settings");
         return selectOption(*menu, "Play");
     }
@@ -113,7 +121,7 @@ uint32_t scriptedKeys()
     if (const auto* menu = dynamic_cast<SettingsScene*>(scene))
         return leavingOptions ? 0 : selectOption(*menu, test == "options" ? "Tab5" : target);
 
-    if (dynamic_cast<TitleScene*>(scene) || dynamic_cast<PlayOptionScene*>(scene))
+    if (dynamic_cast<PlayOptionScene*>(scene))
         return KEY_CONFIRM;
     if (!dynamic_cast<GameScene*>(scene) || game->inGameTimer < 12) return 0;
     if (test == "pause") {
@@ -220,18 +228,37 @@ void rules()
 
 void checkFrame()
 {
+    if (frame == 8)
+        expect(dynamic_cast<MainMenuScene*>(scene), "boot opens the main menu without input");
     if (test == "demo_off") {
-        if (scene || frame >= 720)
-            expect(dynamic_cast<TitleScene*>(scene), "title remains active when attract mode is disabled");
+        if (scene)
+            expect(dynamic_cast<MainMenuScene*>(scene), "demo off and Back leave the main menu active");
         if (frame == 720) passed = true;
         return;
     }
     if (test == "attract") {
-        if (frame == 220) expect(videoHash() == 0x574d4946bb3ddb37ull, "title RGB565 regression");
-        if (frame == 1500) expect(demo && videoHash() == 0xf6fab2d2e07513ffull, "demo RGB565 regression");
-        if (frame == 1610) expect(videoHash() == 0x7e6e59d1cb5d6d08ull, "Zone mosaic RGB565 regression");
-        if (frame == 2232) expect(videoHash() == 0x28f885c163d7e54aull, "second Zone mosaic RGB565 regression");
-        if (frame == 2300) passed = true;
+        if (frame == 220) {
+            expect(dynamic_cast<MainMenuScene*>(scene) && !demo, "menu stays active before the demo delay");
+            expect(videoHash() == 0x3df2a396f59ea923ull, "main menu RGB565 regression");
+        }
+        if (frame == 1500)
+            expect(demo && videoHash() == 0xf6fab2d2e07513ffull, "idle demo RGB565 regression");
+        if (frame == 1610)
+            expect(videoHash() == 0x7e6e59d1cb5d6d08ull, "Zone mosaic RGB565 regression");
+        if (frame == 2232)
+            expect(videoHash() == 0x28f885c163d7e54aull, "second Zone mosaic RGB565 regression");
+        if (frame > 2300 && dynamic_cast<MainMenuScene*>(scene)) {
+            expect(!demo, "input exits the demo to the menu");
+            passed = true;
+        }
+        return;
+    }
+    if (test == "quit") {
+        if (quitConfirmedAt >= 0 && frame > quitConfirmedAt + 20) {
+            const auto* menu = dynamic_cast<MainMenuScene*>(scene);
+            expect(menu && selectOption(*menu, "Quit") == KEY_CONFIRM, "Quit leaves the main menu active");
+            passed = true;
+        }
         return;
     }
     if (test == "options") {
@@ -324,8 +351,7 @@ void windowInit() {}
 bool closed() { return frame < 3000 && !passed; }
 void quit()
 {
-    if (test == "quit") passed = true;
-    else frame = 3000;
+    expect(false, "the app requested an unexpected exit");
 }
 void refreshWindowSize() {}
 void toggleRendering(bool) {}

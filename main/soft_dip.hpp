@@ -25,6 +25,7 @@ struct SoftDipSettings {
     bool showFps = false;
 #endif
     bool autoAdvance = true;
+    bool chargeEnabled = true;
 };
 
 struct BootInput {

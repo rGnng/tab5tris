@@ -23,7 +23,8 @@ def replace_once(text, old, new):
     return text.replace(old, new, 1)
 
 
-overlays = {"Tilengine.h", "platform.hpp", "liba_pc.h", "LinkWebRTC.hpp", "sceneAudio.hpp", "scene.hpp"}
+overlays = {"Tilengine.h", "platform.hpp", "liba_pc.h", "LinkWebRTC.hpp",
+            "sceneAudio.hpp", "sceneColorEditor.hpp", "scene.hpp"}
 for header in (upstream / "include").iterdir():
     if header.suffix in {".h", ".hpp"} and header.name not in overlays:
         write(header.name, header.read_text(encoding="utf-8", errors="surrogateescape"))
@@ -512,17 +513,54 @@ write("text.cpp", text)
 
 entry = (upstream / "source/main.cpp").read_text()
 entry = replace_once(entry, "int main(int argc, char* argv[]) {", "int apotrisMain() {")
+entry = replace_once(entry, "new TitleScene()", "new MainMenuScene()")
 entry = replace_once(entry, "#elif defined(SWITCH) || defined(MM) || defined(PORTMASTER)",
                      "#elif defined(SWITCH) || defined(MM) || defined(PORTMASTER) || defined(TAB5)")
 entry = entry.replace("loadTiles(2, 1, font1tiles_bin, font1tiles_bin_size / 32);",
                       "loadTiles(2, 1, tab5FontTiles(), font1tiles_bin_size / 32);")
 write("entry.cpp", entry)
 
-title = (upstream / "source/screenTitle.cpp").read_text()
-title = replace_once(title, "    demoTimer++;\n    if (demoTimer >= demoMax) {",
-                     "    const int delay = tab5DemoDelayFrames();\n"
-                     "    if (delay > 0 && ++demoTimer >= delay) {")
-write("screen_title.cpp", title)
+menu_screen = (upstream / "source/screenTitle.cpp").read_text()
+menu_screen = replace_once(menu_screen, "int titleFloat = 0;\nOBJ_ATTR* titleSprites[2];\n\n", "")
+a = menu_screen.index("#ifndef MULTIBOOT\n\nvoid showTitleSprites()")
+b = menu_screen.index("void fallingBlocks()", a)
+menu_screen = menu_screen[:a] + menu_screen[b:]
+a = menu_screen.index("void TitleScene::init()")
+b = menu_screen.index("void ConfirmSaveScene::init()", a)
+menu_screen = menu_screen[:a] + """std::function<Scene*()> MainMenuScene::previousScene() {
+    return nullptr;
+}
+
+""" + menu_screen[b:]
+menu_screen = replace_once(menu_screen, "bool MainMenuScene::control() {", """bool MainMenuScene::control() {
+    if (key_hit(savefile->settings.menuKeys.cancel))
+        return true;""")
+menu_screen = replace_once(menu_screen, "    SimpleListScene::update();\n\n    if (donationVisible)", """    SimpleListScene::update();
+
+    const int delay = tab5DemoDelayFrames();
+    if (keys_raw() || key_hit(KEY_FULL)) {
+        demoTimer = 0;
+    } else if (delay > 0 && ++demoTimer >= delay) {
+        enableBot = true;
+        demo = true;
+        botThinkingSpeed = 6;
+        botSleepDuration = 5;
+        botStepMax = 1;
+        startGame(BlockEngine::Options(), (int)randNext());
+        changeScene([] { return new GameScene(); }, Transitions::FADE);
+    }
+
+    if (donationVisible)""")
+menu_screen = replace_once(menu_screen, "void MainMenuScene::init() {", """void MainMenuScene::init() {
+    if (demo) {
+        demo = false;
+        enableBot = false;
+    }""")
+write("screen_menu.cpp", menu_screen)
+
+game = (upstream / "source/game.cpp").read_text()
+assert game.count("new TitleScene()") == 2
+write("game.cpp", game.replace("new TitleScene()", "new MainMenuScene()"))
 
 saving = (upstream / "source/saving.cpp").read_text()
 saving = replace_once(saving, ".rotate180 = UNBOUND,", ".rotate180 = KEY_180,")
@@ -575,8 +613,17 @@ menu = (upstream / "source/menuSystem.cpp").read_text()
 menu = replace_once(menu, '#include "sceneWindow.hpp"', '#include "sceneWindow.hpp"\n#include "options.hpp"')
 menu = replace_once(menu, 'str == "Video"', 'str == "Tab5"')
 menu = replace_once(menu, 'new WindowOptionScene();', 'new Tab5OptionsScene();')
+menu = replace_once(menu, '    } else if (str == "Quit") {\n        quit();',
+                    '    } else if (str == "Quit") {\n        return;')
 write("menu_system.cpp", menu)
+
+color_editor = (upstream / "include/sceneColorEditor.hpp").read_text()
+write("sceneColorEditor.hpp", replace_once(color_editor, "new TitleScene()", "new MainMenuScene()"))
 
 scene = (upstream / "include/scene.hpp").read_text()
 scene = replace_once(scene, 'result.push_front("Video");', 'result.push_front("Tab5");')
-write("scene.hpp", replace_once(scene, "    const int demoMax = 60 * 10;\n", ""))
+a = scene.index("#ifndef MULTIBOOT\nclass TitleScene")
+b = scene.index("class SimpleListScene", a)
+scene = scene[:a] + scene[b:]
+write("scene.hpp", replace_once(scene, "class MainMenuScene : public SimpleListScene {",
+                                "class MainMenuScene : public SimpleListScene {\n    int demoTimer = 0;"))

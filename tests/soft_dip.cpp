@@ -61,7 +61,7 @@ int main() {
     BootControls controls;
     Display display;
     auto settings = loadSoftDip();
-    assert(settings.demoDelaySeconds == 10 && settings.autoAdvance && settings.rotateDisplay);
+    assert(settings.demoDelaySeconds == 10 && settings.autoAdvance && settings.rotateDisplay && settings.chargeEnabled);
     press(RotateClockwise);
     auto input=controls.poll(esp_timer_get_time());
     assert(wantsSoftDip(input) && !wantsContinue(input));
@@ -89,6 +89,8 @@ int main() {
     press(Play);
     press(Down);
     press(Play);
+    press(Down);
+    press(Play);
     events.push_back({{}, {RotateClockwise,RotateClockwise}});
     for(int i=0; i<35; ++i) events.push_back({{Pause,0}});
     press(Down);
@@ -97,9 +99,17 @@ int main() {
     assert(events.empty() && testerRendered && commits==1);
     assert(settings.demoDelaySeconds==0 && settings.demoSoundLevel==99);
     assert(!settings.rotateDisplay && !settings.usbCompatibility && settings.showFps && !settings.autoAdvance);
+    assert(!settings.chargeEnabled);
     const auto saved=loadSoftDip();
     assert(saved.demoDelaySeconds==0 && saved.demoSoundLevel==99);
     assert(!saved.rotateDisplay && !saved.usbCompatibility && saved.showFps && !saved.autoAdvance);
+    assert(!saved.chargeEnabled);
+    // The same settings encoded by a prior release default to charging on.
+    const auto newRecord = stored;
+    stored &= ~(1u << 21);
+    const auto legacy = loadSoftDip();
+    assert(legacy.chargeEnabled && legacy.demoDelaySeconds == 0 && legacy.showFps);
+    stored = newRecord;
 
     displayRotation=0;
     tap(100,610);
@@ -110,5 +120,10 @@ int main() {
     press(Pause);
     assert(openSoftDip(display, controls, settings)==ESP_OK);
     assert(settings.demoDelaySeconds==0 && commits==1);
+    tap(900, 480);
+    events.push_back({});
+    tap(820, 580);
+    assert(openSoftDip(display, controls, settings)==ESP_OK);
+    assert(settings.chargeEnabled && loadSoftDip().chargeEnabled && commits==2);
     puts("Soft DIP input, touch at both rotations, save/reload, Button Test, and cancel passed");
 }

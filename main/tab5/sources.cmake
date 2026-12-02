@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 set(apotris_game
-    blockEngine bot descriptions game menus multiplayer multiplayerClasses
+    blockEngine bot descriptions menus multiplayer multiplayerClasses
     matchmakingQueue prng rumblePatterns scene screenAudio screenControls
     screenCredits screenColorEditor screenException screenGraphics screenHandling screenLinks
     screenMultiplayerResults screenPlayOptions screenSkinEditor skinFile sprites
@@ -14,7 +14,7 @@ list(FILTER tilengine_core EXCLUDE REGEX "/(Test|Draw|Palette|Blitters)\\.c$")
 set(tab5_game_sources
     "${APOTRIS_GENERATED}/entry.cpp" "${APOTRIS_GENERATED}/renderer.cpp" "${APOTRIS_GENERATED}/menu_system.cpp"
     "${APOTRIS_GENERATED}/assets.cpp" "${APOTRIS_GENERATED}/text.cpp" "${APOTRIS_GENERATED}/saving.cpp"
-    "${APOTRIS_GENERATED}/screen_title.cpp" "${APOTRIS_GENERATED}/qrcodegen.c"
+    "${APOTRIS_GENERATED}/screen_menu.cpp" "${APOTRIS_GENERATED}/game.cpp" "${APOTRIS_GENERATED}/qrcodegen.c"
     "${APOTRIS_GENERATED}/tilengine_draw.c" "${APOTRIS_GENERATED}/tilengine_palette.c"
     "${apotris_SOURCE_DIR}/source/xoshiro128plusplus.c"
     ${apotris_game} ${tilengine_core})

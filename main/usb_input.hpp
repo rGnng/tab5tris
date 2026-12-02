@@ -23,8 +23,14 @@ struct KeyboardReading {
     bool connected = false;
 };
 
+struct UsbInputPresence {
+    bool keyboard = false;
+    bool gamepad = false;
+};
+
 esp_err_t startUsbInput(bool fullLowSpeed);
 GamepadReading readGamepad();
 KeyboardReading takeKeyboard();
+UsbInputPresence usbInputPresence();
 
 }

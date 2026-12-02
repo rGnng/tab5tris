@@ -4,10 +4,12 @@
 #include <algorithm>
 #include <array>
 
-#include "bsp/m5stack_tab5.h"
+#include "board_power.hpp"
+#include "enum.h"
 #include "esp_log.h"
 #include "keyboard_hid.hpp"
 #include "gamepad_hid.hpp"
+#include "hcd.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
@@ -20,6 +22,11 @@ namespace tab5tris {
 namespace {
 constexpr auto tag = "usb_input";
 constexpr unsigned usbAPort = 0;
+constexpr unsigned enumerationRetryLimit = 2;
+enum_event_cb_t originalEnumEvent;
+unsigned enumerationRetries;
+bool retryRequested;
+bool cyclingVbus;
 #ifndef USB_DWC_HAL_INIT_HAS_CONFIG
 bool useFullLowSpeed;
 #endif
@@ -103,11 +110,15 @@ void interfaceEvent(hid_host_device_handle_t handle, hid_host_interface_event_t 
 {
     if (event == HID_HOST_INTERFACE_EVENT_DISCONNECTED) {
         portENTER_CRITICAL(&readingLock);
-        if (handle == active) {
+        const bool disconnected = handle == active;
+        if (disconnected) {
             active = nullptr;
             reading = {};
         }
         portEXIT_CRITICAL(&readingLock);
+        if (disconnected) {
+            ESP_LOGI(tag, "Gamepad disconnected");
+        }
         return;
     }
     if (event != HID_HOST_INTERFACE_EVENT_INPUT_REPORT) {
@@ -216,14 +227,12 @@ void setupInterface(hid_host_device_handle_t handle)
         previousEnterToken = false;
         activeKeyboard = handle;
         keyboard = {};
-        keyboard.connected = true;
     } else if (claimPad) {
         gamepadLayout = pad;
         gamepadReportStates.fill(0);
         active = handle;
         reading.vendor = info.VID;
         reading.product = info.PID;
-        reading.connected = true;
     }
     portEXIT_CRITICAL(&readingLock);
     if (!claimKeyboard && !claimPad) {
@@ -233,19 +242,87 @@ void setupInterface(hid_host_device_handle_t handle)
 
     if (const auto error = hid_host_device_start(handle); error != ESP_OK) {
         ESP_LOGW(tag, "Start HID interface %u: %s", params.iface_num, esp_err_to_name(error));
+        portENTER_CRITICAL(&readingLock);
+        if (activeKeyboard == handle) {
+            activeKeyboard = nullptr;
+            keyboard = {};
+        }
+        if (active == handle) {
+            active = nullptr;
+            reading = {};
+        }
+        portEXIT_CRITICAL(&readingLock);
         hid_host_device_close(handle);
         return;
     }
-    ESP_LOGI(tag, "USB %s connected", claimKeyboard ? (useBoot ? "boot keyboard" : "report keyboard") : "gamepad");
+    portENTER_CRITICAL(&readingLock);
+    const bool keyboardStarted = activeKeyboard == handle;
+    const bool gamepadStarted = active == handle;
+    if (keyboardStarted) keyboard.connected = true;
+    if (gamepadStarted) reading.connected = true;
+    portEXIT_CRITICAL(&readingLock);
+    if (keyboardStarted || gamepadStarted) {
+        ESP_LOGI(tag, "USB %s connected", keyboardStarted ? (useBoot ? "boot keyboard" : "report keyboard") : "gamepad");
+    }
+}
+
+void enumerationEvent(enum_event_data_t* event, void* argument)
+{
+    originalEnumEvent(event, argument);
+    if (event->event == ENUM_EVENT_COMPLETED) {
+        retryRequested = false;
+        enumerationRetries = 0;
+        const usb_device_desc_t* descriptor = nullptr;
+        if (usb_host_get_device_descriptor(event->dev_hdl, &descriptor) == ESP_OK && descriptor->bDeviceClass == USB_CLASS_HUB) {
+            ESP_LOGI(tag, "USB hub connected");
+        }
+    }
+    if (event->event == ENUM_EVENT_CANCELED && event->cancel_reason == ENUM_CANCEL_REASON_ERROR &&
+        enumerationRetries < enumerationRetryLimit) {
+        // The failed device is still allocated. Retry only when it is the
+        // sole device, so a failed hub child cannot interrupt other devices.
+        usb_host_lib_info_t info{};
+        retryRequested = usb_host_lib_info(&info) == ESP_OK && info.num_devices == 1;
+    }
+}
+
+void handleHostEvents(TickType_t timeout)
+{
+    uint32_t flags = 0;
+    if (usb_host_lib_handle_events(timeout, &flags) == ESP_OK &&
+        (flags & USB_HOST_LIB_EVENT_FLAGS_NO_CLIENTS)) {
+        usb_host_device_free_all();
+    }
+}
+
+void retryEnumeration()
+{
+    retryRequested = false;
+    ++enumerationRetries;
+    ESP_LOGW(tag, "Retrying USB-A enumeration (%u/%u)", enumerationRetries, enumerationRetryLimit);
+    cyclingVbus = true;
+    auto result = setUsbAPower(false);
+    if (result == ESP_OK) {
+        // Let the device lose power and process its disconnect before
+        // restoring VBUS, just as with a physical replug.
+        vTaskDelay(pdMS_TO_TICKS(250));
+        handleHostEvents(0);
+    } else {
+        ESP_LOGW(tag, "Cut USB-A power: %s", esp_err_to_name(result));
+    }
+    result = setUsbAPower(true);
+    cyclingVbus = false;
+    if (result != ESP_OK) {
+        ESP_LOGW(tag, "Restore USB-A power: %s", esp_err_to_name(result));
+    }
 }
 
 void hostEvents(void*)
 {
     while (true) {
-        uint32_t flags = 0;
-        if (usb_host_lib_handle_events(portMAX_DELAY, &flags) == ESP_OK &&
-            (flags & USB_HOST_LIB_EVENT_FLAGS_NO_CLIENTS)) {
-            usb_host_device_free_all();
+        handleHostEvents(portMAX_DELAY);
+        if (retryRequested) {
+            retryEnumeration();
         }
     }
 }
@@ -267,17 +344,46 @@ void driverEvent(hid_host_device_handle_t handle, hid_host_driver_event_t event,
 }
 }
 
-extern "C" void __real_usb_dwc_hal_core_soft_reset(usb_dwc_hal_context_t* hal);
+extern "C" esp_err_t __real_hcd_port_recover(hcd_port_handle_t port);
+extern "C" esp_err_t __real_hcd_port_command(hcd_port_handle_t port, hcd_port_cmd_t command);
+extern "C" esp_err_t __real_enum_install(enum_config_t* config, void** client);
 
-extern "C" void __wrap_usb_dwc_hal_core_soft_reset(usb_dwc_hal_context_t* hal)
+extern "C" esp_err_t __wrap_enum_install(enum_config_t* config, void** client)
 {
-    __real_usb_dwc_hal_core_soft_reset(hal);
+    auto wrapped = *config;
+    originalEnumEvent = config->enum_event_cb;
+    wrapped.enum_event_cb = enumerationEvent;
+    return __real_enum_install(&wrapped, client);
+}
+
+extern "C" esp_err_t __wrap_hcd_port_recover(hcd_port_handle_t port)
+{
+    const auto result = __real_hcd_port_recover(port);
+    if (result == ESP_OK && !cyclingVbus) {
+        retryRequested = false;
+        enumerationRetries = 0;
+    }
 #ifndef USB_DWC_HAL_INIT_HAS_CONFIG
-    // A disconnect can reset the controller and clear its host configuration.
-    if (useFullLowSpeed && hal->dev == USB_DWC_LL_GET_HW(usbAPort)) {
-        usb_dwc_ll_hcfg_set_fsls_supp_only(hal->dev);
+    // IDF 5.5 waits 30 ms for host mode during initial setup. Allow the
+    // same time after a recovery reset, before the hub powers the port.
+    if (result == ESP_OK && useFullLowSpeed) {
+        vTaskDelay(pdMS_TO_TICKS(30));
     }
 #endif
+    return result;
+}
+
+extern "C" esp_err_t __wrap_hcd_port_command(hcd_port_handle_t port, hcd_port_cmd_t command)
+{
+#ifndef USB_DWC_HAL_INIT_HAS_CONFIG
+    // This app installs only USB-A. Restore the speed limit immediately
+    // before bus reset, after the controller has returned to host mode.
+    if (command == HCD_PORT_CMD_RESET && useFullLowSpeed) {
+        usb_dwc_ll_hcfg_set_fsls_supp_only(USB_DWC_LL_GET_HW(usbAPort));
+        ESP_LOGD(tag, "USB-A bus reset in full/low-speed mode");
+    }
+#endif
+    return __real_hcd_port_command(port, command);
 }
 
 esp_err_t startUsbInput(bool fullLowSpeed)
@@ -301,9 +407,9 @@ esp_err_t startUsbInput(bool fullLowSpeed)
         return result;
     }
 #ifndef USB_DWC_HAL_INIT_HAS_CONFIG
-    // ESP-IDF 5.5 exposes FSLSSupp through the low-level API. Set it before
-    // enabling the root port so the first bus reset uses the selected mode.
-    if (fullLowSpeed) usb_dwc_ll_hcfg_set_fsls_supp_only(USB_DWC_LL_GET_HW(usbAPort));
+    if (useFullLowSpeed) {
+        usb_dwc_ll_hcfg_set_fsls_supp_only(USB_DWC_LL_GET_HW(usbAPort));
+    }
 #endif
     ESP_LOGI(tag, "USB-A mode: %s", fullLowSpeed ? "full/low speed" : "high speed enabled");
 
@@ -332,7 +438,7 @@ esp_err_t startUsbInput(bool fullLowSpeed)
         return ESP_ERR_NO_MEM;
     }
 
-    const auto power = bsp_feature_enable(BSP_FEATURE_USB, true);
+    const auto power = setUsbAPower(true);
     if (power != ESP_OK) {
         return power;
     }
@@ -355,6 +461,14 @@ KeyboardReading takeKeyboard()
     keyboard.keys.pressed = 0;
     portEXIT_CRITICAL(&readingLock);
     return sample;
+}
+
+UsbInputPresence usbInputPresence()
+{
+    portENTER_CRITICAL(&readingLock);
+    const UsbInputPresence presence{keyboard.connected, reading.connected};
+    portEXIT_CRITICAL(&readingLock);
+    return presence;
 }
 
 }

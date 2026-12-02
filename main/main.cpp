@@ -5,6 +5,7 @@
 #include <string_view>
 
 #include "battery.hpp"
+#include "board_power.hpp"
 #include "display.hpp"
 #include "esp_app_desc.h"
 #include "esp_log.h"
@@ -171,9 +172,13 @@ esp_err_t run()
     static Display display;
     auto result = display.start();
     if (result != ESP_OK) return result;
+    const bool chargingAtBoot = settings.chargeEnabled;
+    const auto charger = setBatteryCharging(chargingAtBoot);
     startBatteryMonitor();
     result = powerOnSelfTest(display, settings);
     if (result != ESP_OK) return result;
+    if (settings.chargeEnabled != chargingAtBoot || charger != ESP_OK)
+        setBatteryCharging(settings.chargeEnabled);
     displayRotation = settings.rotateDisplay ? 180 : 0;
     return runApotris(display, settings);
 }

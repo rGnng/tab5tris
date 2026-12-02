@@ -66,8 +66,14 @@ void monitorBattery(void*)
             if (qualified) {
                 // Same 2S voltage estimate as M5Unified and mpdtab5.
                 const int percent = std::clamp((millivolts - 6600) * 100 / 1600, 0, 100);
-                snapshot.store(uint32_t(percent) | (uint32_t(stable) << 8) |
-                               (uint32_t(millivolts) << 16), std::memory_order_relaxed);
+                const auto packed = uint32_t(percent) | (uint32_t(stable) << 8) | (uint32_t(millivolts) << 16);
+                const auto prior = snapshot.exchange(packed, std::memory_order_relaxed);
+                if (prior == unavailable || ((prior ^ packed) & 0xff00)) {
+                    ESP_LOGI("tab5_battery", "%s, %d mV, %d mA",
+                             stable == BatteryState::Charging ? "Charging" :
+                             stable == BatteryState::Discharging ? "Discharging" : "Idle",
+                             millivolts, milliamps);
+                }
             }
         }
         vTaskDelay(pdMS_TO_TICKS(1000));

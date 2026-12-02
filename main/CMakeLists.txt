@@ -2,7 +2,7 @@
 include("${CMAKE_CURRENT_LIST_DIR}/tab5/sources.cmake")
 
 idf_component_register(
-    SRCS "main.cpp" "display.cpp" "usb_input.cpp" "keyboard_hid.cpp" "soft_dip.cpp" "battery.cpp"
+    SRCS "main.cpp" "display.cpp" "usb_input.cpp" "keyboard_hid.cpp" "soft_dip.cpp" "battery.cpp" "board_power.cpp"
         "tab5/platform.cpp" "tab5/audio.cpp" "tab5/rgb565_blitters.c"
         ${tab5_game_sources}
     EMBED_FILES "${APOTRIS_GENERATED}/effects.pcm"
@@ -20,10 +20,14 @@ else()
 endif()
 target_compile_definitions(${COMPONENT_LIB} PRIVATE TAB5 TE TLN_EXCLUDE_WINDOW TAB5_TILE_SCALE=${tab5_scene_scale})
 set_source_files_properties("display.cpp" PROPERTIES COMPILE_OPTIONS "-O3")
-set_source_files_properties(${apotris_game} "${APOTRIS_GENERATED}/renderer.cpp" "${APOTRIS_GENERATED}/screen_title.cpp"
+set_source_files_properties(${apotris_game} "${APOTRIS_GENERATED}/renderer.cpp"
+    "${APOTRIS_GENERATED}/screen_menu.cpp" "${APOTRIS_GENERATED}/game.cpp"
     PROPERTIES COMPILE_OPTIONS "-O2")
 set_source_files_properties(${tilengine_core} "${APOTRIS_GENERATED}/tilengine_draw.c"
     "${APOTRIS_GENERATED}/tilengine_palette.c" "tab5/rgb565_blitters.c" "tab5/platform.cpp"
     PROPERTIES COMPILE_OPTIONS "-O3;-Wno-error=return-type;-Wno-error=format;-Wno-error=format-truncation;-Wno-error=stringop-truncation")
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-error=address -Wno-error=parentheses -Wno-error=unknown-pragmas -Wno-error=unused-label -Wno-error=incompatible-pointer-types)
-target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=usb_dwc_hal_core_soft_reset")
+idf_component_get_property(usb_component_dir espressif__usb COMPONENT_DIR)
+target_include_directories(${COMPONENT_LIB} PRIVATE "${usb_component_dir}/private_include")
+target_link_libraries(${COMPONENT_LIB} INTERFACE
+    "-Wl,--wrap=hcd_port_recover" "-Wl,--wrap=hcd_port_command" "-Wl,--wrap=enum_install")
