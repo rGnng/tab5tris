@@ -10,6 +10,7 @@
 #include "bsp/m5stack_tab5.h"
 #include "esp_codec_dev.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
@@ -35,6 +36,64 @@ struct Voice {
 
 QueueHandle_t queue;
 constexpr unsigned sampleRate = 22050;
+constexpr uint32_t headphoneDetect = IO_EXPANDER_PIN_NUM_7;
+constexpr int64_t pollIntervalUs = 10000;
+constexpr int64_t speakerDelayUs = 100000;
+
+class JackSwitch {
+public:
+    void start()
+    {
+        expander_ = bsp_io_expander_init();
+        if (!expander_ ||
+            esp_io_expander_set_dir(expander_, headphoneDetect, IO_EXPANDER_INPUT) != ESP_OK ||
+            esp_io_expander_set_pullupdown(expander_, headphoneDetect, IO_EXPANDER_PULL_NONE) != ESP_OK) {
+            expander_ = nullptr;
+            ESP_LOGW("apotris", "Headphone detection unavailable");
+            return;
+        }
+        // The BSP enables the speaker when opening the codec. Start muted
+        // until the jack has reported a stable unplugged state.
+        if (esp_io_expander_set_level(expander_, BSP_SPEAKER_EN, 0) != ESP_OK)
+            ESP_LOGW("apotris", "Could not mute the speaker during audio initialization");
+        poll();
+    }
+
+    void poll()
+    {
+        const int64_t now = esp_timer_get_time();
+        if (!expander_ || now < nextPoll_) return;
+        nextPoll_ = now + pollIntervalUs;
+        uint32_t pins;
+        const bool valid = esp_io_expander_get_level(expander_, headphoneDetect | BSP_SPEAKER_EN, &pins) == ESP_OK;
+        const bool unplugged = valid && !(pins & headphoneDetect);
+        if (!unplugged) {
+            unpluggedSince_ = 0;
+        } else if (!unpluggedSince_) {
+            unpluggedSince_ = now;
+        }
+        const bool speakerOn = unplugged && now - unpluggedSince_ >= speakerDelayUs;
+        // Both outputs share the DAC signal on Tab5. Toggle only the
+        // separate speaker amplifier; the jack keeps receiving audio.
+        if (!valid || bool(pins & BSP_SPEAKER_EN) != speakerOn) {
+            if (esp_io_expander_set_level(expander_, BSP_SPEAKER_EN, speakerOn) != ESP_OK ||
+                esp_io_expander_get_level(expander_, BSP_SPEAKER_EN, &pins) != ESP_OK ||
+                bool(pins & BSP_SPEAKER_EN) != speakerOn) return;
+        }
+        if (speakerOn != speakerOn_ || !reported_) {
+            speakerOn_ = speakerOn;
+            reported_ = true;
+            ESP_LOGI("apotris", "Speaker amp %s", speakerOn ? "enabled" : "muted");
+        }
+    }
+
+private:
+    esp_io_expander_handle_t expander_ = nullptr;
+    int64_t nextPoll_ = 0;
+    int64_t unpluggedSince_ = 0;
+    bool speakerOn_ = false;
+    bool reported_ = false;
+};
 
 void mixer(void*)
 {
@@ -48,15 +107,20 @@ void mixer(void*)
         vTaskDelete(nullptr);
         return;
     }
+    JackSwitch jack;
+    jack.start();
     int master = tab5Volume();
     esp_codec_dev_set_out_vol(speaker, master);
     std::array<Voice, 4> voices{};
     std::array<int16_t, 256 * 2> output{};
-    ESP_LOGI("apotris", "Apotris sound effects ready on Tab5 speaker");
+    ESP_LOGI("apotris", "Apotris sound effects ready");
     while (true) {
         const bool busy = std::any_of(voices.begin(), voices.end(), [](const Voice& v) { return v.running(); });
+        jack.poll();
         Sound sound;
-        if (xQueueReceive(queue, &sound, busy ? 0 : portMAX_DELAY) == pdTRUE) {
+        const bool queued = xQueueReceive(queue, &sound, busy ? 0 : pdMS_TO_TICKS(10)) == pdTRUE;
+        if (!busy && !queued) continue;
+        if (queued) {
             do {
                 auto voice = std::find_if(voices.begin(), voices.end(), [](const Voice& v) { return !v.running(); });
                 if (voice == voices.end()) voice = voices.begin();
