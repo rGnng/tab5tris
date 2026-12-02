@@ -36,7 +36,17 @@ extern std::map<int, std::string> keyToString;
 uint8_t* tab5RenderTarget();
 void tab5WaitTick();
 bool tab5BeginFrame();
+void tab5RenderStart();
 int apotrisMain();
 void tab5StartAudio();
 extern int rowStart;
 extern int rowEnd;
+
+int tab5Brightness();
+void tab5SetBrightness(int percent);
+int tab5Volume();
+void tab5SetVolume(int percent);
+bool tab5DotFont();
+void tab5SetDotFont(bool enabled);
+const u8* tab5FontTiles();
+void tab5SavePreferences();

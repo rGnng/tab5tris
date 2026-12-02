@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 
 #include "bsp/display.h"
 #include "esp_attr.h"
@@ -81,22 +82,43 @@ void Canvas::text(int x, int y, int scale, Pixel color, std::string_view value)
 
 void Canvas::blitArgb(const uint32_t* source, int width, int height)
 {
-    const int scale = std::min(screenWidth / width, screenHeight / height);
-    const int left = (screenWidth - width * scale) / 2;
-    const int top = (screenHeight - height * scale) / 2;
-    firstColumn_ = left;
-    endColumn_ = left + width * scale;
-    for (int x = 0; x < width; ++x) {
-        const int physicalX = flipLandscape ? width - x - 1 : x;
-        Pixel* line = pixels_ + (left + physicalX * scale) * screenHeight + top;
-        for (int y = 0; y < height; ++y) {
-            // Tilengine's PC target writes RGB bytes to its little-endian framebuffer.
-            const auto color = source[y * width + x];
-            const int physicalY = flipLandscape ? y : height - y - 1;
-            std::fill_n(line + physicalY * scale, scale, rgb(color, color >> 8, color >> 16));
+    if (width != screenWidth || height != screenHeight) {
+        const int scale = screenHeight / height;
+        const int margin = (screenWidth - width * scale) / 2;
+        firstColumn_ = margin;
+        endColumn_ = screenWidth - margin;
+        // Assemble a portrait row in internal memory, then write it to
+        // PSRAM. Re-reading the first copy from PSRAM costs bus time.
+        alignas(16) Pixel row[screenHeight];
+        for (int x = 0; x < width; ++x) {
+            const int line = margin + (flipLandscape ? width - 1 - x : x) * scale;
+            for (int y = 0; y < height; ++y) {
+                const uint32_t color = source[y * width + x];
+                const int column = (flipLandscape ? y : height - 1 - y) * scale;
+                std::fill_n(row + column, scale, rgb(color >> 16, color >> 8, color));
+            }
+            for (int copy = 0; copy < scale; ++copy)
+                std::memcpy(pixels_ + (line + copy) * screenHeight, row, sizeof(row));
         }
-        for (int copy = 1; copy < scale; ++copy)
-            std::copy_n(line, height * scale, line + copy * screenHeight);
+        return;
+    }
+    // Process a small square at a time so the software transpose can reuse
+    // cache lines from both the source and the portrait scanout buffer.
+    constexpr int block = 16;
+    static_assert(screenWidth % block == 0 && screenHeight % block == 0);
+    markAllDirty();
+    for (int by = 0; by < screenHeight; by += block) {
+        for (int bx = 0; bx < screenWidth; bx += block) {
+            for (int x = bx; x < bx + block; ++x) {
+                const int line = flipLandscape ? screenWidth - 1 - x : x;
+                auto* output = pixels_ + line * screenHeight;
+                for (int y = by; y < by + block; ++y) {
+                    const uint32_t color = source[y * screenWidth + x];
+                    const int column = flipLandscape ? y : screenHeight - 1 - y;
+                    output[column] = rgb(color >> 16, color >> 8, color);
+                }
+            }
+        }
     }
 }
 
@@ -138,6 +160,11 @@ esp_err_t Display::start()
         ESP_LOGW(tag, "PPA unavailable, using CPU for clears");
     }
 
+    ppa_client_config_t rotation{};
+    rotation.oper_type = PPA_OPERATION_SRM;
+    if (ppa_register_client(&rotation, &rotationAccelerator_) != ESP_OK)
+        rotationAccelerator_ = nullptr;
+
     task_ = xTaskGetCurrentTaskHandle();
     esp_lcd_dpi_panel_event_callbacks_t callbacks{};
     callbacks.on_frame_buf_complete = frameDone;
@@ -169,6 +196,48 @@ void Display::clear(Pixel color)
         accelerator_ = nullptr;
     }
     canvas().rect(0, 0, screenWidth, screenHeight, color);
+}
+
+void Display::drawFrame(const uint32_t* source, int width, int height)
+{
+    if (rotationAccelerator_ && width == screenWidth && height == screenHeight) {
+        const int64_t start = esp_timer_get_time();
+        ppa_srm_oper_config_t rotate{};
+        rotate.in.buffer = source;
+        rotate.in.pic_w = screenWidth;
+        rotate.in.pic_h = screenHeight;
+        rotate.in.block_w = screenWidth;
+        rotate.in.block_h = screenHeight;
+        rotate.in.srm_cm = PPA_SRM_COLOR_MODE_ARGB8888;
+        rotate.out.buffer = pixels_[back_];
+        rotate.out.buffer_size = screenWidth * screenHeight * sizeof(Pixel);
+        rotate.out.pic_w = screenHeight;
+        rotate.out.pic_h = screenWidth;
+        rotate.out.srm_cm = PPA_SRM_COLOR_MODE_RGB565;
+        rotate.rotation_angle = flipLandscape ? PPA_SRM_ROTATION_ANGLE_90 : PPA_SRM_ROTATION_ANGLE_270;
+        rotate.scale_x = rotate.scale_y = 1.0f;
+        rotate.mode = PPA_TRANS_MODE_BLOCKING;
+        const auto status = ppa_do_scale_rotate_mirror(rotationAccelerator_, &rotate);
+        if (status == ESP_OK) {
+            static bool logged = false;
+            if (!logged) {
+                const int64_t elapsed = esp_timer_get_time() - start;
+                ESP_LOGI(tag, "PPA rotated native 1280x720 frame in %lld us", elapsed);
+                if (elapsed > 12000) {
+                    ppa_unregister_client(rotationAccelerator_);
+                    rotationAccelerator_ = nullptr;
+                    ESP_LOGI(tag, "Using tiled CPU transpose for latency");
+                }
+                logged = true;
+            }
+            canvas().markAllDirty();
+            return;
+        }
+        ESP_LOGW(tag, "PPA rotation unavailable (%s), using CPU transpose", esp_err_to_name(status));
+        ppa_unregister_client(rotationAccelerator_);
+        rotationAccelerator_ = nullptr;
+    }
+    canvas().blitArgb(source, width, height);
 }
 
 esp_err_t Display::present()

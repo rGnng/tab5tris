@@ -19,6 +19,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_
 execute_process(
     COMMAND "${TAB5_PYTHON}" "${CMAKE_CURRENT_LIST_DIR}/prepare.py"
             "${apotris_SOURCE_DIR}" "${APOTRIS_GENERATED}" "${font8x8_SOURCE_DIR}/font8x8_basic.h"
+            "${tilengine_SOURCE_DIR}"
     RESULT_VARIABLE prepare_result)
 if(NOT prepare_result EQUAL 0)
     message(FATAL_ERROR "Apotris Tab5 source preparation failed")

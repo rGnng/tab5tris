@@ -48,7 +48,8 @@ void mixer(void*)
         vTaskDelete(nullptr);
         return;
     }
-    esp_codec_dev_set_out_vol(speaker, 70);
+    int master = tab5Volume();
+    esp_codec_dev_set_out_vol(speaker, master);
     std::array<Voice, 4> voices{};
     std::array<int16_t, 256 * 2> output{};
     ESP_LOGI("apotris", "Apotris sound effects ready on Tab5 speaker");
@@ -64,6 +65,9 @@ void mixer(void*)
                           range.samples, 0, sound.step, sound.volume};
             } while (xQueueReceive(queue, &sound, 0) == pdTRUE);
         }
+        const int selectedVolume = tab5Volume();
+        if (selectedVolume != master && esp_codec_dev_set_out_vol(speaker, selectedVolume) == ESP_CODEC_DEV_OK)
+            master = selectedVolume;
         for (size_t i = 0; i < output.size(); i += 2) {
             int value = 0;
             for (auto& voice : voices) {

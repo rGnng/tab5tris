@@ -58,6 +58,7 @@ public:
     esp_err_t start();
     Canvas& canvas() { return canvases_[back_]; }
     void clear(Pixel color);
+    void drawFrame(const uint32_t* source, int width, int height);
     esp_err_t present();
     Scanout scanout();
     bool usingPpa() const { return accelerator_ != nullptr; }
@@ -68,6 +69,7 @@ private:
 
     esp_lcd_panel_handle_t panel_ = nullptr;
     ppa_client_handle_t accelerator_ = nullptr;
+    ppa_client_handle_t rotationAccelerator_ = nullptr;
     TaskHandle_t task_ = nullptr;
     Pixel* pixels_[2]{};
     Canvas canvases_[2]{Canvas(nullptr), Canvas(nullptr)};

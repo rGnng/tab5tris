@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "platform.hpp"
 
+#include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <cinttypes>
 #include <cmath>
@@ -20,6 +22,9 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/semphr.h"
+#include "font1tiles_bin.h"
+#include "tab5_dot_font_bin.h"
+#include "nvs_flash.h"
 
 namespace {
 tab5tris::Display* display;
@@ -29,8 +34,38 @@ bool rendering = true;
 bool storage;
 int64_t startTime;
 int64_t frameNumber;
+int64_t renderStarted;
 SemaphoreHandle_t tickReady;
 esp_timer_handle_t tickTimer;
+int brightness = 60;
+std::atomic<int> speakerVolume{70};
+bool dotFont = true;
+uint32_t savedPreferences;
+constexpr const char* preferencesNamespace = "apotris_tab5";
+
+uint32_t packPreferences()
+{
+    return static_cast<uint32_t>(brightness) |
+           (static_cast<uint32_t>(speakerVolume.load(std::memory_order_relaxed)) << 8) |
+           (static_cast<uint32_t>(dotFont) << 16);
+}
+
+void loadPreferences()
+{
+    savedPreferences = packPreferences();
+    if (nvs_flash_init() != ESP_OK) return;
+    nvs_handle_t prefs;
+    if (nvs_open(preferencesNamespace, NVS_READONLY, &prefs) != ESP_OK) return;
+    uint32_t packed;
+    if (nvs_get_u32(prefs, "settings", &packed) == ESP_OK) {
+        brightness = std::clamp(static_cast<int>(packed & 255), 5, 100);
+        speakerVolume.store(std::min(static_cast<int>((packed >> 8) & 255), 100), std::memory_order_relaxed);
+        dotFont = (packed >> 16) & 1;
+        savedPreferences = packed;
+    }
+    nvs_close(prefs);
+}
+
 constexpr char savePath[] = BSP_SD_MOUNT_POINT "/Apotris.sav";
 constexpr char temporarySave[] = BSP_SD_MOUNT_POINT "/Apotris.tmp";
 constexpr char backupSave[] = BSP_SD_MOUNT_POINT "/Apotris.bak";
@@ -74,6 +109,8 @@ namespace tab5tris {
 esp_err_t runApotris(Display& panel)
 {
     display = &panel;
+    loadPreferences();
+    tab5SetBrightness(brightness);
     storage = bsp_sdcard_mount() == ESP_OK;
     tickReady = xSemaphoreCreateBinary();
     if (!tickReady) return ESP_ERR_NO_MEM;
@@ -92,8 +129,8 @@ esp_err_t runApotris(Display& panel)
 
 uint8_t* tab5RenderTarget()
 {
-    auto* pixels = static_cast<uint8_t*>(heap_caps_calloc(
-        SCREEN_WIDTH * SCREEN_HEIGHT, 4, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    auto* pixels = static_cast<uint8_t*>(heap_caps_aligned_calloc(128,
+        tab5hd::width * tab5hd::height, 4, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     if (!pixels) std::abort();
     return pixels;
 }
@@ -117,13 +154,28 @@ bool tab5BeginFrame()
         esp_timer_get_time() - (startTime + (frameNumber - 1) * 1000000 / 60) < 15000;
 }
 
+void tab5RenderStart() { renderStarted = esp_timer_get_time(); }
+
 void updateWindow(uint8_t* pixels)
 {
-    display->canvas().blitArgb(reinterpret_cast<const uint32_t*>(pixels), SCREEN_WIDTH, SCREEN_HEIGHT);
+    const auto composed = esp_timer_get_time();
+    display->drawFrame(reinterpret_cast<const uint32_t*>(pixels), tab5hd::width, tab5hd::height);
+    const auto converted = esp_timer_get_time();
     ESP_ERROR_CHECK(display->present());
+    static const int64_t firstPresented = esp_timer_get_time();
+    static unsigned presented = 0;
+    static int64_t composeTime = 0;
+    static int64_t convertTime = 0;
+    composeTime += composed - renderStarted;
+    convertTime += converted - composed;
+    if (++presented == 90) {
+        const double elapsed = (esp_timer_get_time() - firstPresented) / 1000000.0;
+        ESP_LOGI("apotris", "Frame submission %.2f fps, panel %.2f Hz, compose %.1f ms, rotate %.1f ms",
+                 89.0 / elapsed, display->scanout().refreshHz(), composeTime / 90000.0, convertTime / 90000.0);
+    }
     static bool titlePresented = false;
     if (!titlePresented && scene && dynamic_cast<TitleScene*>(scene)) {
-        ESP_LOGI("apotris", "Presented upstream Apotris title screen (%dx%d)", SCREEN_WIDTH, SCREEN_HEIGHT);
+        ESP_LOGI("apotris", "Presented Apotris title (%dx%d scene, 1280x720 scanout)", tab5hd::width, tab5hd::height);
         titlePresented = true;
     }
 }
@@ -156,6 +208,48 @@ uint32_t key_is_down(uint32_t mask) { return down & mask; }
 uint32_t key_hit(uint32_t mask) { return hit & mask; }
 uint32_t key_released(uint32_t mask) { return released & mask; }
 uint32_t key_first() { return hit ? (1U << __builtin_ctz(hit)) : static_cast<uint32_t>(UNBOUND); }
+
+int tab5Brightness() { return brightness; }
+
+void tab5SetBrightness(int percent)
+{
+    const int value = std::clamp(percent, 5, 100);
+    if (bsp_display_brightness_set(value) == ESP_OK)
+        brightness = value;
+}
+
+int tab5Volume() { return speakerVolume.load(std::memory_order_relaxed); }
+
+void tab5SetVolume(int percent)
+{
+    speakerVolume.store(std::clamp(percent, 0, 100), std::memory_order_relaxed);
+}
+
+bool tab5DotFont() { return dotFont; }
+
+const u8* tab5FontTiles() { return dotFont ? tab5_dot_font_bin : font1tiles_bin; }
+
+void tab5SetDotFont(bool enabled)
+{
+    if (dotFont == enabled) return;
+    dotFont = enabled;
+    loadTiles(2, 1, tab5FontTiles(), font1tiles_bin_size / 32);
+}
+
+void tab5SavePreferences()
+{
+    const uint32_t packed = packPreferences();
+    if (packed == savedPreferences) return;
+    nvs_handle_t prefs;
+    auto err = nvs_open(preferencesNamespace, NVS_READWRITE, &prefs);
+    if (err == ESP_OK) {
+        err = nvs_set_u32(prefs, "settings", packed);
+        if (err == ESP_OK) err = nvs_commit(prefs);
+        nvs_close(prefs);
+    }
+    if (err == ESP_OK) savedPreferences = packed;
+    else ESP_LOGW("apotris", "Couldn't save Tab5 settings: %s", esp_err_to_name(err));
+}
 
 void windowInit() { tab5StartAudio(); }
 bool closed() { return running; }

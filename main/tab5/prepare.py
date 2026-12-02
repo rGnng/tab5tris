@@ -5,7 +5,7 @@ import wave
 import sys
 from pathlib import Path
 
-upstream, output, font = map(Path, sys.argv[1:])
+upstream, output, font, tilengine = map(Path, sys.argv[1:])
 output.mkdir(exist_ok=True, parents=True)
 
 
@@ -23,7 +23,7 @@ def replace_once(text, old, new):
     return text.replace(old, new, 1)
 
 
-overlays = {"Tilengine.h", "platform.hpp", "liba_pc.h", "LinkWebRTC.hpp", "sceneAudio.hpp"}
+overlays = {"Tilengine.h", "platform.hpp", "liba_pc.h", "LinkWebRTC.hpp", "sceneAudio.hpp", "scene.hpp"}
 for header in (upstream / "include").iterdir():
     if header.suffix in {".h", ".hpp"} and header.name not in overlays:
         write(header.name, header.read_text(encoding="utf-8", errors="surrogateescape"))
@@ -31,9 +31,45 @@ for header in (upstream / "include").iterdir():
 write("platform.hpp", (upstream / "include/platform.hpp").read_text().replace(
     "#define PLATFORM_N3DS 6", '#define PLATFORM_N3DS 6\n#include "tab5_platform.hpp"'
 ))
-write("liba_pc.h", (upstream / "include/liba_pc.h").read_text().replace(
-    "#elif defined(MM)", "#elif defined(MM) || defined(TAB5)"
-))
+header = (upstream / "include/liba_pc.h").read_text()
+header = header.replace("#elif defined(MM)", "#elif defined(MM) || defined(TAB5)")
+header = replace_once(header, '#include "Tilengine.h"', '#include "Tilengine.h"\n#include "hd_assets.hpp"')
+a = header.index("INLINE void setSpriteTile(")
+b = header.index("INLINE u32 bf_clamp(", a)
+header = header[:a] + """INLINE void setSpriteTile(int index, u8 tx, u8 ty, u8 width, const void* src) {
+    auto* tile = TLN_GetBitmapPtr(spriteBitmap, 0, 0) +
+        (index + ty * width + tx) * tab5hd::tileBytes;
+    tab5hd::rasterTile(tile, static_cast<const u8*>(src), true, false);
+}
+
+INLINE void setSpritePixel(int index, u8 tx, u8 ty, u8 width, u8 x, u8 y, u8 color) {
+    auto* tile = TLN_GetBitmapPtr(spriteBitmap, 0, 0) +
+        (index + ty * width + tx) * tab5hd::tileBytes;
+    tab5hd::writePixels(tile + (y * tab5hd::tile + x) * tab5hd::scale, color);
+}
+
+INLINE void setSpriteTileRow(int index, int row, int pattern) {
+    auto* tile = TLN_GetBitmapPtr(spriteBitmap, 0, 0) + index * tab5hd::tileBytes;
+    for (int x = 0; x < 8; ++x)
+        tab5hd::writePixels(tile + (row * tab5hd::tile + x) * tab5hd::scale,
+                           (pattern >> (x * 4)) & 15, true);
+}
+
+INLINE void setTilesetPixel(int cbb, int index, int x, int y, u8 color) {
+    tab5hd::writePixels(TLN_GetTilesetPtr(tilesets[cbb], index, x * tab5hd::scale, y * tab5hd::scale), color);
+}
+
+INLINE void setTileRow(int tileset, int index, int row, u32 pattern) {
+    for (int x = 0; x < 8; ++x)
+        setTilesetPixel(tileset, index, x, row, (pattern >> (4 * x)) & 15);
+}
+
+""" + header[b:]
+header = header.replace("TLN_Tile t = new Tile();", "Tile t{};").replace("t->", "t.")
+header = header.replace("TLN_SetTilemapTile(tilemaps[sbb], y, x, t);",
+                        "TLN_SetTilemapTile(tilemaps[sbb], y, x, &t);")
+header = header.replace("    delete t;\n", "")
+write("liba_pc.h", header)
 write("LinkWebRTC.hpp", (upstream / "include/LinkWebRTC.hpp").read_text().replace(
     "#ifndef SWITCH", "#if !defined(SWITCH) && !defined(TAB5)"
 ))
@@ -49,8 +85,153 @@ renderer = replace_once(renderer, "framebuffer = (uint8_t*)malloc(4 * SCREEN_WID
 renderer = replace_once(renderer, "Tile tiles[TILEMAP_SIZE * TILEMAP_SIZE];",
                         "static Tile tiles[TILEMAP_SIZE * TILEMAP_SIZE];")
 renderer = replace_once(renderer, "    onVBlank();\n\n    showFPS();\n\n    TLN_UpdateFrame(0);\n\n    updateWindow(framebuffer);",
-                        "    tab5WaitTick();\n    onVBlank();\n    if (tab5BeginFrame()) {\n        TLN_UpdateFrame(0);\n        updateWindow(framebuffer);\n    }")
+                        "    tab5WaitTick();\n    onVBlank();\n    if (tab5BeginFrame()) {\n        tab5RenderStart();\n        TLN_UpdateFrame(0);\n        updateWindow(framebuffer);\n    }")
+renderer = replace_once(renderer, "TLN_Init(SCREEN_WIDTH, SCREEN_HEIGHT, 4, 128, 0);",
+                        "if (!TLN_Init(tab5hd::width, tab5hd::height, 4, 128, 0)) std::abort();")
+renderer = replace_once(renderer, "TLN_SetRenderTarget(framebuffer, 4 * SCREEN_WIDTH);",
+                        "TLN_SetRenderTarget(framebuffer, 4 * tab5hd::width);")
+renderer = replace_once(renderer, "TLN_CreateTileset(512, 8, 8,",
+                        "TLN_CreateTileset(512, tab5hd::tile, tab5hd::tile,")
+renderer = replace_once(renderer, "TLN_CreateBitmap(1024 * 8, 8, 8)",
+                        "TLN_CreateBitmap(1024 * tab5hd::tile, tab5hd::tile, 8)")
+renderer = renderer.replace("sprite->tile_start * 64", "sprite->tile_start * tab5hd::tileBytes")
+for component in ("sx", "sy"):
+    data = "w" if component == "sx" else "h"
+    renderer = replace_once(renderer, f"spriteData[counter].{data} = sprite->{component};",
+                            f"spriteData[counter].{data} = sprite->{component} * tab5hd::scale;")
+for axis, origin in (("x", " + tab5hd::originX"), ("y", "")):
+    coord = f"sprite->{axis} + offset{axis}"
+    for expr in (f"{coord} + sprite->s{axis} * scaleOffset",
+                 f"{coord} - sprite->s{axis} * scaleOffset"):
+        renderer = replace_once(renderer, expr, f"({expr}) * tab5hd::scale{origin}")
+    delimiter = "," if axis == "x" else ");"
+    renderer = replace_once(renderer, coord + delimiter, f"({coord}) * tab5hd::scale{origin}" + delimiter)
+renderer = replace_once(renderer, "x - offsetx, y - offsety",
+                        "(x - offsetx) * tab5hd::scale - tab5hd::originX, (y - offsety) * tab5hd::scale")
+renderer = replace_once(renderer, "TLN_SetLayerWindow(layerInfo[layer].id, x1 + offsetx, y1 + offsety,\n                       x2 + offsetx, y2 + offsety, invert);",
+                        "TLN_SetLayerWindow(layerInfo[layer].id,\n"
+                        "                       (x1 + offsetx) * tab5hd::scale + tab5hd::originX, (y1 + offsety) * tab5hd::scale,\n"
+                        "                       (x2 + offsetx) * tab5hd::scale + tab5hd::originX, (y2 + offsety) * tab5hd::scale, invert);")
+renderer = replace_once(renderer, "TLN_SetLayerMosaic(i, sx, sy)", "TLN_SetLayerMosaic(i, sx * tab5hd::scale, sy * tab5hd::scale)")
+renderer = replace_once(renderer, "const int top = offsety + 164 + shift;", "const int top = (offsety + 164 + shift) * tab5hd::scale;")
+renderer = replace_once(renderer, "gradientTable[line]", "gradientTable[line / tab5hd::scale]")
+
+# RGB15 stores red in the low bits. Tilengine stores ARGB8888. Give both
+# conversions an explicit channel order and avoid the SDL backend's swaps.
+a = renderer.index("    // Red and Blue are swapped")
+b = renderer.index("class LayerInfo", a)
+renderer = renderer[:a] + """    ColorSplit(int red, int green, int blue) : r(red), g(green), b(blue) {}
+
+    explicit ColorSplit(u16 color) {
+        auto expand = [](int channel) { return (channel << 3) | (channel >> 2); };
+        r = expand(color & 31);
+        g = expand((color >> 5) & 31);
+        b = expand((color >> 10) & 31);
+    }
+
+    explicit ColorSplit(const u32* color)
+        : r((*color >> 19) & 31), g((*color >> 11) & 31), b((*color >> 3) & 31) {}
+};
+
+""" + renderer[b:]
+renderer = replace_once(renderer, "int b = (*c >> (16 + 3)) & 0x1f;", "int r = (*c >> (16 + 3)) & 0x1f;")
+renderer = replace_once(renderer, "int r = (*c >> (0 + 3)) & 0x1f;", "int b = (*c >> (0 + 3)) & 0x1f;")
+
+a = renderer.index("void loadPalette(")
+b = renderer.index("void loadTilemap(", a)
+renderer = renderer[:a] + """void loadPalette(int palette, int index, const void* src, int count) {
+    const auto* colors = static_cast<const u16*>(src);
+    for (int i = 0; i < count; ++i) {
+        const int slot = palette * 16 + index + i;
+        if (slot < 0 || slot >= 32 * 16) continue;
+        const ColorSplit color(colors[i]);
+        TLN_SetPaletteColor(palettes[slot / 16], slot % 16, color.r, color.g, color.b);
+        if (slot == 0 && !gradientEnabled) TLN_SetBGColor(color.r, color.g, color.b);
+    }
+}
+
+void loadTiles(int tileset, int index, const void* src, int count) {
+    uint8_t pixels[tab5hd::tileBytes];
+    const auto* source = static_cast<const uint8_t*>(src);
+    for (int i = 0; i < count; ++i) {
+        tab5hd::rasterTile(pixels, source + 32 * i, true, false);
+        TLN_SetTilesetPixels(tilesets[tileset], index + i, pixels, tab5hd::tile);
+    }
+}
+
+void loadTiles8(int tileset, int index, const void* src, int count) {
+    uint8_t pixels[tab5hd::tileBytes];
+    const auto* source = static_cast<const uint8_t*>(src);
+    for (int i = 0; i < count; ++i) {
+        tab5hd::rasterTile(pixels, source + 64 * i, false, false);
+        TLN_SetTilesetPixels(tilesets[tileset], index + i, pixels, tab5hd::tile);
+    }
+}
+
+""" + renderer[b:]
+a = renderer.index("void loadSpriteTiles(")
+b = renderer.index("void enableBlend(", a)
+renderer = renderer[:a] + """void loadSpriteTiles(int index, const void* src, int lengthX, int lengthY) {
+    const auto* source = static_cast<const uint8_t*>(src);
+    auto* dest = TLN_GetBitmapPtr(spriteBitmap, 0, 0) + index * tab5hd::tileBytes;
+    for (int i = 0; i < lengthX * lengthY; ++i)
+        tab5hd::rasterTile(dest + i * tab5hd::tileBytes, source + 32 * i, true, false);
+}
+
+void loadSpriteTilesPartial(int index, const void* src, int tx, int ty,
+                            int lengthX, int lengthY, int rowLength) {
+    loadSpriteTiles(index + ty * rowLength + tx, src, lengthX, lengthY);
+}
+
+""" + renderer[b:]
+renderer = replace_once(renderer, "lengthX * lengthY * 64", "lengthX * lengthY * tab5hd::tileBytes")
+renderer = replace_once(renderer, "base + index * 64", "base + index * tab5hd::tileBytes")
+renderer = replace_once(renderer, "(index + ty * width + tx) * 64, 0, 64",
+                        "(index + ty * width + tx) * tab5hd::tileBytes, 0, tab5hd::tileBytes")
+renderer = replace_once(renderer, "    u8 tmp[8 * 8];\n\n    memset(tmp, 0, 64);",
+                        "    u8 tmp[tab5hd::tileBytes]{};")
+renderer = replace_once(renderer, "index + ii, tmp, 8", "index + ii, tmp, tab5hd::tile")
 write("renderer.cpp", renderer)
+
+# Tilengine's 1D-mapped sprites read each atlas tile consecutively. Customize
+# the tile stride and scanline scratch space for 32x32 textures.
+draw = (tilengine / "src/Draw.c").read_text()
+a = draw.index("/* construct a raster row from sequential 8x8 tiles")
+b = draw.index("/* draw sprite scanline */", a)
+draw = draw[:a] + """/* Build a scanline from the sprite atlas' consecutively stored tiles. */
+#ifndef TAB5_TILE_SCALE
+#define TAB5_TILE_SCALE 4
+#endif
+enum { sprite_tile = 8 * TAB5_TILE_SCALE, sprite_tile_bytes = sprite_tile * sprite_tile };
+
+static void get_sprite_row_1d(const uint8_t* pixels, int y, int width, uint8_t* row) {
+    const int tiles_per_row = width / sprite_tile;
+    const uint8_t* tile = pixels + (y / sprite_tile * tiles_per_row) * sprite_tile_bytes
+                          + (y % sprite_tile) * sprite_tile;
+    for (int x = 0; x < width; x += sprite_tile, tile += sprite_tile_bytes)
+        memcpy(row + x, tile, sprite_tile);
+}
+
+static inline uint8_t get_sprite_pixel_1d(const uint8_t* pixels, int x, int y, int width) {
+    return pixels[(y / sprite_tile * (width / sprite_tile) + x / sprite_tile) * sprite_tile_bytes
+                  + (y % sprite_tile) * sprite_tile + x % sprite_tile];
+}
+
+""" + draw[b:]
+draw = draw.replace("row_buffer[64]", "row_buffer[256]")
+draw = replace_once(draw,
+    """            int pixel_index =
+                mapping_1d
+                    ? (((pixel_y >> 3) * (sprite_w >> 3) + (pixel_x >> 3)) *
+                           64 +
+                       (pixel_y & 7) * 8 + (pixel_x & 7))
+                    : (pixel_y * sprite_pitch + pixel_x);
+            uint8_t color_index = sprite_pixels[pixel_index];""",
+    """            uint8_t color_index = mapping_1d
+                ? get_sprite_pixel_1d(sprite_pixels, pixel_x, pixel_y, sprite_w)
+                : sprite_pixels[pixel_y * sprite_pitch + pixel_x];""")
+write("tilengine_draw.c", draw)
+
 
 # Create regular 8x8 glyphs and a compact 3x5 variant from the same face.
 glyphs = re.findall(r"\{((?:\s*0x[0-9a-fA-F]+\s*,?){8})\}", font.read_text())
@@ -70,7 +251,7 @@ for code in range(32, 149):
         continue
     for row in rows:
         for x in range(0, 8, 2):
-            replacement.append(((row >> x) & 1) | (((row >> (x + 1)) & 1) << 4))
+            replacement.append((((row >> x) & 1) << 1) | (((row >> (x + 1)) & 1) << 5))
     occupied = [y for y, row in enumerate(rows) if row]
     pixels = 0
     for y in range(5):
@@ -91,26 +272,36 @@ def asset(name, contents):
 
 assets = []
 for path in sorted((upstream / "data").glob("*.bin")):
-    if path.stem in {"font1tiles", "font2tiles", "soundbank"}:
+    if path.stem == "soundbank":
         continue
     assets.append(asset(path.stem, path.read_bytes()))
-assets.append(asset("font1tiles", replacement))
-write("font2tiles_bin.h", "#pragma once\n")  # Included by the game entry point, never read.
+assets.append(asset("tab5_dot_font", replacement))
 write("assets.cpp", "".join(assets))
 
 text = (upstream / "source/text.cpp").read_text()
-text, count = re.subn(r"const u8 fontWidths\[97\]\[2\] = \{.*?\};",
-                      "const u8 fontWidths[97][2] = {" + ",".join(widths[:97]) + "};", text, flags=re.S)
-assert count == 1
-text, count = re.subn(r"const u16 font3x5\[96\] = \{.*?\};",
-                      "const u16 font3x5[96] = {" + ",".join(small[:96]) + "};", text, flags=re.S)
-assert count == 1
+text = text.replace("&font1tiles_bin[", "&tab5FontTiles()[")
+text = text.replace("font3x5[str[i] - 32]", "tab5SmallGlyph(str[i])")
+text = replace_once(text, "static int allocatedTiles = 0;", """
+static u16 tab5SmallGlyph(unsigned char character) {
+    static constexpr u16 dotGlyphs[] = {""" + ",".join(small[:96]) + """};
+    if (character < 32 || character >= 128) return 0;
+    return tab5DotFont() ? dotGlyphs[character - 32] : font3x5[character - 32];
+}
+
+static int allocatedTiles = 0;""")
+a = text.index("const u8 fontWidths[97][2]")
+b = text.index("const u16 font3x5", a)
+dot_widths = "static constexpr u8 tab5DotWidths[97][2] = {" + ",".join(widths[:97]) + "};\n"
+text = text[:b] + dot_widths + text[b:]
+text = re.sub(r"fontWidths\[(character|str\[i\] - 32)\]", r"(tab5DotFont() ? tab5DotWidths : fontWidths)[\1]", text)
 write("text.cpp", text)
 
 entry = (upstream / "source/main.cpp").read_text()
 entry = replace_once(entry, "int main(int argc, char* argv[]) {", "int apotrisMain() {")
 entry = replace_once(entry, "#elif defined(SWITCH) || defined(MM) || defined(PORTMASTER)",
                      "#elif defined(SWITCH) || defined(MM) || defined(PORTMASTER) || defined(TAB5)")
+entry = entry.replace("loadTiles(2, 1, font1tiles_bin, font1tiles_bin_size / 32);",
+                      "loadTiles(2, 1, tab5FontTiles(), font1tiles_bin_size / 32);")
 write("entry.cpp", entry)
 
 saving = (upstream / "source/saving.cpp").read_text()
@@ -159,3 +350,12 @@ write("sceneAudio.hpp", replace_once(
     "            new MoveSfxElement(),     new TrackListElement(),",
     "            new SFXVolumeElement(), new AnnouncerElement(), new MoveSfxElement(),",
 ))
+
+menu = (upstream / "source/menuSystem.cpp").read_text()
+menu = replace_once(menu, '#include "sceneWindow.hpp"', '#include "sceneWindow.hpp"\n#include "options.hpp"')
+menu = replace_once(menu, 'str == "Video"', 'str == "Tab5"')
+menu = replace_once(menu, 'new WindowOptionScene();', 'new Tab5OptionsScene();')
+write("menu_system.cpp", menu)
+
+scene = (upstream / "include/scene.hpp").read_text()
+write("scene.hpp", replace_once(scene, 'result.push_front("Video");', 'result.push_front("Tab5");'))

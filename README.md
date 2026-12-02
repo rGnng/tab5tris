@@ -1,8 +1,10 @@
 # tab5tris
 
-An ESP32-P4 build of Apotris 4.2.0 for the M5Stack Tab5. It compiles the upstream game loop, title screen, modes and menus, and uses the same Tilengine renderer as the upstream desktop build. The Tab5 backend supplies USB input, frame timing, RGB565 MIPI-DSI output, and microSD saves.
+An ESP32-P4 build of Apotris 4.2.0 for the M5Stack Tab5. It compiles the upstream game loop, title screen, modes and menus, and uses Tilengine with a 1280×720 panel output and selectable scene resolution. The Tab5 backend supplies USB input, frame timing, RGB565 MIPI-DSI output, and microSD saves.
 
-The game uses the public-domain font8x8 face, including a compact variant for pixel text. Music assets and music settings are omitted. The original sound effects play through the Tab5 speaker.
+The Tab5 build preserves Apotris's artwork. **Settings → Tab5** controls panel brightness, master speaker volume, and the font. Choose Original or Dot Matrix, which is based on public-domain Font8x8. Music assets are omitted and the original sound effects use the Tab5 speaker.
+
+The LCD scans out at 1280×720 in every mode. Fast is the default and composes a 240×180 scene. Under **Tab5tris → Render resolution** in `idf.py menuconfig`, Balanced uses a 480×360 scene and Native composes a full 1280×720 scene with 32×32 tiles. Native detail takes longer to render on the ESP32-P4.
 
 The Japanese arcade-style power-on self-test reports DSI refresh and USB initialization before the Apotris title screen. Landscape defaults to 180°. Use **Tab5tris → Landscape display rotation** in `idf.py menuconfig` to change it.
 

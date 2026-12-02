@@ -11,6 +11,24 @@ menu "Tab5tris"
             bool "180 degrees"
     endchoice
 
+    choice TAB5TRIS_RENDER_DETAIL
+        prompt "Render resolution"
+        default TAB5TRIS_DETAIL_FAST
+        help
+            The LCD always scans out at 1280x720. Higher detail increases
+            composition time on the ESP32-P4.
+
+        config TAB5TRIS_DETAIL_FAST
+            bool "Fast (240x180 scene)"
+
+        config TAB5TRIS_DETAIL_BALANCED
+            bool "Balanced (480x360 scene)"
+
+        config TAB5TRIS_DETAIL_NATIVE
+            bool "Native (1280x720 scene)"
+
+    endchoice
+
     config TAB5TRIS_USB_FULL_LOW_SPEED
         bool "Run USB-A in full/low-speed compatibility mode"
         default y
