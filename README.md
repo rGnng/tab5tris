@@ -2,11 +2,15 @@
 
 Tab5tris is a low-latency block-stacking project for the M5Stack Tab5. Apotris by akouzoukos is the reference for planned gameplay controls and timing. The first firmware uses its own graphics, font, and autoplay.
 
-The Japanese arcade-style power-on self-test shows DSI refresh events and framebuffer swaps, then starts the autoplay demo. The demo also shows USB HID gamepad report rate and reports wired DualSense battery level when available. Optical validation of display timing and manual gameplay controls are future work.
+The Japanese arcade-style power-on self-test shows DSI refresh events and framebuffer swaps, then starts the autoplay demo. The demo also shows USB HID gamepad report rate and wired DualSense battery level when available. Optical validation of display timing is future work.
+
+Connect a USB HID boot-protocol keyboard to USB-A and press Enter to play. Use Left and Right to move, Down to soft drop, Up or X and Z to rotate in opposite directions, Space to hard drop, and C to hold. Esc pauses, R resets the game, and Enter returns to autoplay.
 
 ## Build the demo
 
 With ESP-IDF 5.5.6 installed and its environment activated, run `idf.py build` from the repository root. The default configuration targets early ESP32-P4 silicon, including the Tab5 with revision v1.3.
+
+The landscape orientation defaults to 180°. Choose 0° or 180° under **Tab5tris → Landscape display rotation** in `idf.py menuconfig`, then rebuild.
 
 The app image is `build/tab5tris.bin`. With M5Launcher already installed, copy that file to the Tab5 microSD and select it from **SD** in Launcher. For a standalone installation, ESP-IDF's `idf.py -p <port> flash monitor` installs the project's bootloader, partition table, and app.
 

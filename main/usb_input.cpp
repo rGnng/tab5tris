@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-#include "gamepad.hpp"
+#include "usb_input.hpp"
 
 #include <algorithm>
 #include <array>
@@ -13,11 +13,97 @@
 
 namespace tab5tris {
 namespace {
-constexpr auto tag = "gamepad";
+constexpr auto tag = "usb_input";
 QueueHandle_t connectedInterfaces;
 portMUX_TYPE readingLock = portMUX_INITIALIZER_UNLOCKED;
 GamepadReading reading;
 hid_host_device_handle_t active;
+KeyboardReading keyboard;
+hid_host_device_handle_t activeKeyboard;
+
+uint16_t keyForUsage(uint8_t usage)
+{
+    switch (usage) {
+        case 0x50: return Left;
+        case 0x4f: return Right;
+        case 0x51: return Down;
+        case 0x52: case 0x1b: return RotateClockwise;   // Up or X
+        case 0x1d: return RotateAnticlockwise;          // Z
+        case 0x2c: return Drop;                         // Space
+        case 0x06: return Hold;                         // C
+        case 0x28: case 0x58: return Play;              // Enter or keypad Enter
+        case 0x29: return Pause;                        // Esc
+        case 0x15: return Reset;                        // R
+        default: return 0;
+    }
+}
+
+void keyboardEvent(hid_host_device_handle_t handle, hid_host_interface_event_t event, void*)
+{
+    if (event == HID_HOST_INTERFACE_EVENT_DISCONNECTED) {
+        portENTER_CRITICAL(&readingLock);
+        if (handle == activeKeyboard) {
+            activeKeyboard = nullptr;
+            keyboard = {};
+        }
+        portEXIT_CRITICAL(&readingLock);
+        return;
+    }
+    if (event != HID_HOST_INTERFACE_EVENT_INPUT_REPORT) {
+        return;
+    }
+    std::array<uint8_t, 8> data{};
+    size_t length = 0;
+    if (hid_host_device_get_raw_input_report_data(handle, data.data(), data.size(), &length) != ESP_OK ||
+        length != data.size()) {
+        return;
+    }
+    uint16_t held = 0;
+    for (size_t i = 2; i < data.size(); ++i) {
+        if (data[i] >= 1 && data[i] <= 3) {
+            // The keyboard is reporting rollover or a report error.
+            return;
+        }
+        held |= keyForUsage(data[i]);
+    }
+    portENTER_CRITICAL(&readingLock);
+    if (handle == activeKeyboard) {
+        keyboard.keys.pressed |= held & ~keyboard.keys.held;
+        keyboard.keys.held = held;
+    }
+    portEXIT_CRITICAL(&readingLock);
+}
+
+void setupKeyboard(hid_host_device_handle_t handle)
+{
+    portENTER_CRITICAL(&readingLock);
+    const bool connected = keyboard.connected;
+    portEXIT_CRITICAL(&readingLock);
+    if (connected) {
+        return;
+    }
+    hid_host_device_config_t config{};
+    config.callback = keyboardEvent;
+    if (hid_host_device_open(handle, &config) != ESP_OK) {
+        return;
+    }
+    const auto protocol = hid_class_request_set_protocol(handle, HID_REPORT_PROTOCOL_BOOT);
+    if (protocol != ESP_OK) {
+        ESP_LOGW(tag, "Keyboard boot protocol: %s", esp_err_to_name(protocol));
+        hid_host_device_close(handle);
+        return;
+    }
+    portENTER_CRITICAL(&readingLock);
+    activeKeyboard = handle;
+    keyboard.connected = true;
+    portEXIT_CRITICAL(&readingLock);
+    if (hid_host_device_start(handle) != ESP_OK) {
+        hid_host_device_close(handle);
+        keyboardEvent(handle, HID_HOST_INTERFACE_EVENT_DISCONNECTED, nullptr);
+        return;
+    }
+    ESP_LOGI(tag, "USB boot keyboard connected");
+}
 
 bool gamepadDescriptor(const uint8_t* desc, size_t length)
 {
@@ -108,11 +194,15 @@ void interfaceEvent(hid_host_device_handle_t handle, hid_host_interface_event_t 
 
 void setupInterface(hid_host_device_handle_t handle)
 {
-    if (readGamepad().connected) {
+    hid_host_dev_params_t params{};
+    if (hid_host_device_get_params(handle, &params) != ESP_OK) {
         return;
     }
-    hid_host_dev_params_t params{};
-    if (hid_host_device_get_params(handle, &params) != ESP_OK || params.proto != HID_PROTOCOL_NONE) {
+    if (params.proto == HID_PROTOCOL_KEYBOARD && params.sub_class == HID_SUBCLASS_BOOT_INTERFACE) {
+        setupKeyboard(handle);
+        return;
+    }
+    if (params.proto != HID_PROTOCOL_NONE || readGamepad().connected) {
         return;
     }
     hid_host_device_config_t config{};
@@ -161,7 +251,7 @@ void driverEvent(hid_host_device_handle_t handle, hid_host_driver_event_t event,
 }
 }
 
-esp_err_t startGamepadDiagnostics()
+esp_err_t startUsbInput()
 {
     connectedInterfaces = xQueueCreate(8, sizeof(hid_host_device_handle_t));
     if (!connectedInterfaces) {
@@ -198,6 +288,15 @@ GamepadReading readGamepad()
 {
     portENTER_CRITICAL(&readingLock);
     const auto sample = reading;
+    portEXIT_CRITICAL(&readingLock);
+    return sample;
+}
+
+KeyboardReading takeKeyboard()
+{
+    portENTER_CRITICAL(&readingLock);
+    const auto sample = keyboard;
+    keyboard.keys.pressed = 0;
     portEXIT_CRITICAL(&readingLock);
     return sample;
 }

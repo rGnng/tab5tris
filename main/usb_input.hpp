@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include "esp_err.h"
+#include "game.hpp"
 
 namespace tab5tris {
 
@@ -15,7 +16,13 @@ struct GamepadReading {
     bool connected = false;
 };
 
-esp_err_t startGamepadDiagnostics();
+struct KeyboardReading {
+    Keys keys;
+    bool connected = false;
+};
+
+esp_err_t startUsbInput();
 GamepadReading readGamepad();
+KeyboardReading takeKeyboard();
 
 }

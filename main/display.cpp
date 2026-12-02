@@ -13,6 +13,7 @@
 namespace tab5tris {
 namespace {
 constexpr auto tag = "display";
+constexpr bool flipLandscape = displayRotation == 180;
 constexpr std::string_view symbols = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.:-/%+()";
 using Glyph = std::array<uint8_t, 7>;
 constexpr Glyph font[]{
@@ -46,12 +47,17 @@ void Canvas::rect(int x, int y, int width, int height, Pixel color)
     if (left >= right || top >= bottom) {
         return;
     }
-    firstColumn_ = std::min(firstColumn_, left);
-    endColumn_ = std::max(endColumn_, right);
-    // The DSI panel addresses portrait scanlines. Landscape columns are contiguous.
-    for (int column = left; column < right; ++column) {
-        Pixel* scanline = pixels_ + column * screenHeight;
-        std::fill(scanline + screenHeight - bottom, scanline + screenHeight - top, color);
+    // The DSI panel addresses portrait scanlines. Map the clipped landscape
+    // rectangle before tracking the physical rows that need to be flushed.
+    const int firstLine = flipLandscape ? screenWidth - right : left;
+    const int endLine = flipLandscape ? screenWidth - left : right;
+    const int firstPixel = flipLandscape ? top : screenHeight - bottom;
+    const int endPixel = flipLandscape ? bottom : screenHeight - top;
+    firstColumn_ = std::min(firstColumn_, firstLine);
+    endColumn_ = std::max(endColumn_, endLine);
+    for (int line = firstLine; line < endLine; ++line) {
+        Pixel* scanline = pixels_ + line * screenHeight;
+        std::fill(scanline + firstPixel, scanline + endPixel, color);
     }
 }
 

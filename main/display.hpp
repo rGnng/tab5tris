@@ -8,11 +8,17 @@
 #include "esp_lcd_mipi_dsi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "sdkconfig.h"
 
 namespace tab5tris {
 
 constexpr int screenWidth = 1280;
 constexpr int screenHeight = 720;
+#ifdef CONFIG_TAB5TRIS_ROTATION_180
+constexpr int displayRotation = 180;
+#else
+constexpr int displayRotation = 0;
+#endif
 using Pixel = uint16_t;
 
 constexpr Pixel rgb(unsigned red, unsigned green, unsigned blue)

@@ -1,0 +1,14 @@
+menu "Tab5tris"
+
+    choice TAB5TRIS_DISPLAY_ROTATION
+        prompt "Landscape display rotation"
+        default TAB5TRIS_ROTATION_180
+
+        config TAB5TRIS_ROTATION_0
+            bool "0 degrees"
+
+        config TAB5TRIS_ROTATION_180
+            bool "180 degrees"
+    endchoice
+
+endmenu
