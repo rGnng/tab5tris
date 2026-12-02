@@ -10,7 +10,7 @@ namespace tab5hd {
 #define TAB5_TILE_SCALE 4
 #endif
 inline constexpr int scale = TAB5_TILE_SCALE;
-inline constexpr int width = (scale == 4 ? 320 : 240) * scale;
+inline constexpr int width = 320 * scale;
 inline constexpr int height = 180 * scale;
 inline constexpr int tile = 8 * scale;
 inline constexpr int tileBytes = tile * tile;

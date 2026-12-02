@@ -41,15 +41,47 @@ public:
     }
 };
 
+class Tab5GamepadStatus : public Element {
+public:
+    explicit Tab5GamepadStatus(bool battery) : battery_(battery) {}
+
+    std::string getLabel() override { return battery_ ? "Pad battery" : "USB pad rate"; }
+    bool isSelectable() override { return false; }
+
+    std::string getCurrentOption() override {
+        const int reading = battery_ ? tab5GamepadBattery() : tab5GamepadRate();
+        return reading < 0 ? "Unavailable" : std::to_string(reading) + (battery_ ? "%" : " Hz");
+    }
+
+private:
+    bool battery_;
+};
+
 class Tab5OptionsScene : public OptionListScene {
 public:
     std::string name() override { return "Tab5"; }
 
     std::list<Element*> getElementList() override {
-        return {new Tab5BrightnessElement(), new Tab5SpeakerElement(), new Tab5FontElement()};
+        return {new Tab5BrightnessElement(), new Tab5SpeakerElement(), new Tab5FontElement(),
+                new Tab5GamepadStatus(false), new Tab5GamepadStatus(true)};
     }
 
     std::function<Scene*()> previousScene() override { return [] { return new SettingsScene(); }; }
 
+    void update() override {
+        OptionListScene::update();
+        const int rate = tab5GamepadRate();
+        const int battery = tab5GamepadBattery();
+        if (rate != rate_ || battery != battery_) {
+            rate_ = rate;
+            battery_ = battery;
+            refreshOption = true;
+        }
+    }
+
     ~Tab5OptionsScene() override { tab5SavePreferences(); }
+
+private:
+    int rate_ = -1;
+    int battery_ = -1;
 };

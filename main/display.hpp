@@ -31,9 +31,9 @@ public:
     explicit Canvas(Pixel* pixels) : pixels_(pixels) {}
     void rect(int x, int y, int width, int height, Pixel color);
     void text(int x, int y, int scale, Pixel color, std::string_view text);
-    void blitArgb(const uint32_t* source, int width, int height);
     void resetDirty();
-    void markAllDirty() { firstColumn_ = 0; endColumn_ = screenWidth; }
+    void markColumnsDirty(int first, int end);
+    void markAllDirty() { markColumnsDirty(0, screenWidth); }
     int firstColumn() const { return firstColumn_; }
     int endColumn() const { return endColumn_; }
 
@@ -45,6 +45,7 @@ private:
 
 struct Scanout {
     uint32_t boundaries = 0;
+    uint32_t presented = 0;
     uint32_t refreshes = 0;
     uint32_t longestUs = 0;
     int64_t firstUs = 0;
@@ -58,7 +59,10 @@ public:
     esp_err_t start();
     Canvas& canvas() { return canvases_[back_]; }
     void clear(Pixel color);
-    void drawFrame(const uint32_t* source, int width, int height);
+    Pixel* backBuffer() { return pixels_[back_]; }
+    int backBufferIndex() const { return back_; }
+    bool ready();
+    esp_err_t submit();
     esp_err_t present();
     Scanout scanout();
     bool usingPpa() const { return accelerator_ != nullptr; }
@@ -69,11 +73,12 @@ private:
 
     esp_lcd_panel_handle_t panel_ = nullptr;
     ppa_client_handle_t accelerator_ = nullptr;
-    ppa_client_handle_t rotationAccelerator_ = nullptr;
     TaskHandle_t task_ = nullptr;
     Pixel* pixels_[2]{};
     Canvas canvases_[2]{Canvas(nullptr), Canvas(nullptr)};
     int back_ = 1;
+    bool submitted_ = false;
+    uint32_t submittedBoundary_ = 0;
     portMUX_TYPE lock_ = portMUX_INITIALIZER_UNLOCKED;
     Scanout scanout_{};
 };

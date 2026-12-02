@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cstring>
 
 #include "bsp/display.h"
 #include "esp_attr.h"
@@ -80,46 +79,10 @@ void Canvas::text(int x, int y, int scale, Pixel color, std::string_view value)
     }
 }
 
-void Canvas::blitArgb(const uint32_t* source, int width, int height)
+void Canvas::markColumnsDirty(int first, int end)
 {
-    if (width != screenWidth || height != screenHeight) {
-        const int scale = screenHeight / height;
-        const int margin = (screenWidth - width * scale) / 2;
-        firstColumn_ = margin;
-        endColumn_ = screenWidth - margin;
-        // Assemble a portrait row in internal memory, then write it to
-        // PSRAM. Re-reading the first copy from PSRAM costs bus time.
-        alignas(16) Pixel row[screenHeight];
-        for (int x = 0; x < width; ++x) {
-            const int line = margin + (flipLandscape ? width - 1 - x : x) * scale;
-            for (int y = 0; y < height; ++y) {
-                const uint32_t color = source[y * width + x];
-                const int column = (flipLandscape ? y : height - 1 - y) * scale;
-                std::fill_n(row + column, scale, rgb(color >> 16, color >> 8, color));
-            }
-            for (int copy = 0; copy < scale; ++copy)
-                std::memcpy(pixels_ + (line + copy) * screenHeight, row, sizeof(row));
-        }
-        return;
-    }
-    // Process a small square at a time so the software transpose can reuse
-    // cache lines from both the source and the portrait scanout buffer.
-    constexpr int block = 16;
-    static_assert(screenWidth % block == 0 && screenHeight % block == 0);
-    markAllDirty();
-    for (int by = 0; by < screenHeight; by += block) {
-        for (int bx = 0; bx < screenWidth; bx += block) {
-            for (int x = bx; x < bx + block; ++x) {
-                const int line = flipLandscape ? screenWidth - 1 - x : x;
-                auto* output = pixels_ + line * screenHeight;
-                for (int y = by; y < by + block; ++y) {
-                    const uint32_t color = source[y * screenWidth + x];
-                    const int column = flipLandscape ? y : screenHeight - 1 - y;
-                    output[column] = rgb(color >> 16, color >> 8, color);
-                }
-            }
-        }
-    }
+    firstColumn_ = std::min(firstColumn_, first);
+    endColumn_ = std::max(endColumn_, end);
 }
 
 void Canvas::resetDirty()
@@ -160,11 +123,6 @@ esp_err_t Display::start()
         ESP_LOGW(tag, "PPA unavailable, using CPU for clears");
     }
 
-    ppa_client_config_t rotation{};
-    rotation.oper_type = PPA_OPERATION_SRM;
-    if (ppa_register_client(&rotation, &rotationAccelerator_) != ESP_OK)
-        rotationAccelerator_ = nullptr;
-
     task_ = xTaskGetCurrentTaskHandle();
     esp_lcd_dpi_panel_event_callbacks_t callbacks{};
     callbacks.on_frame_buf_complete = frameDone;
@@ -198,49 +156,20 @@ void Display::clear(Pixel color)
     canvas().rect(0, 0, screenWidth, screenHeight, color);
 }
 
-void Display::drawFrame(const uint32_t* source, int width, int height)
+bool Display::ready()
 {
-    if (rotationAccelerator_ && width == screenWidth && height == screenHeight) {
-        const int64_t start = esp_timer_get_time();
-        ppa_srm_oper_config_t rotate{};
-        rotate.in.buffer = source;
-        rotate.in.pic_w = screenWidth;
-        rotate.in.pic_h = screenHeight;
-        rotate.in.block_w = screenWidth;
-        rotate.in.block_h = screenHeight;
-        rotate.in.srm_cm = PPA_SRM_COLOR_MODE_ARGB8888;
-        rotate.out.buffer = pixels_[back_];
-        rotate.out.buffer_size = screenWidth * screenHeight * sizeof(Pixel);
-        rotate.out.pic_w = screenHeight;
-        rotate.out.pic_h = screenWidth;
-        rotate.out.srm_cm = PPA_SRM_COLOR_MODE_RGB565;
-        rotate.rotation_angle = flipLandscape ? PPA_SRM_ROTATION_ANGLE_90 : PPA_SRM_ROTATION_ANGLE_270;
-        rotate.scale_x = rotate.scale_y = 1.0f;
-        rotate.mode = PPA_TRANS_MODE_BLOCKING;
-        const auto status = ppa_do_scale_rotate_mirror(rotationAccelerator_, &rotate);
-        if (status == ESP_OK) {
-            static bool logged = false;
-            if (!logged) {
-                const int64_t elapsed = esp_timer_get_time() - start;
-                ESP_LOGI(tag, "PPA rotated native 1280x720 frame in %lld us", elapsed);
-                if (elapsed > 12000) {
-                    ppa_unregister_client(rotationAccelerator_);
-                    rotationAccelerator_ = nullptr;
-                    ESP_LOGI(tag, "Using tiled CPU transpose for latency");
-                }
-                logged = true;
-            }
-            canvas().markAllDirty();
-            return;
-        }
-        ESP_LOGW(tag, "PPA rotation unavailable (%s), using CPU transpose", esp_err_to_name(status));
-        ppa_unregister_client(rotationAccelerator_);
-        rotationAccelerator_ = nullptr;
-    }
-    canvas().blitArgb(source, width, height);
+    if (!submitted_) return true;
+    if (scanout().boundaries == submittedBoundary_) return false;
+    canvas().resetDirty();
+    back_ ^= 1;
+    submitted_ = false;
+    portENTER_CRITICAL(&lock_);
+    ++scanout_.presented;
+    portEXIT_CRITICAL(&lock_);
+    return true;
 }
 
-esp_err_t Display::present()
+esp_err_t Display::submit()
 {
     const int first = canvas().firstColumn();
     const int end = canvas().endColumn();
@@ -250,18 +179,22 @@ esp_err_t Display::present()
     ESP_RETURN_ON_ERROR(esp_lcd_panel_draw_bitmap(panel_, 0, first, screenHeight, end, pixels_[back_]),
                         tag, "submit");
 
-    // A completion after submission guarantees DMA has selected the submitted
-    // buffer. Keep the previous front buffer untouched until then.
-    const uint32_t previous = scanout().boundaries;
+    // Wait for a completion after submission before reusing the old front buffer.
+    submittedBoundary_ = scanout().boundaries;
+    submitted_ = true;
+    return ESP_OK;
+}
+
+esp_err_t Display::present()
+{
+    ESP_RETURN_ON_ERROR(submit(), tag, "present");
     const int64_t deadline = esp_timer_get_time() + 200'000;
-    while (scanout().boundaries == previous) {
+    while (!ready()) {
         if (esp_timer_get_time() >= deadline) {
             return ESP_ERR_TIMEOUT;
         }
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(50));
     }
-    canvas().resetDirty();
-    back_ ^= 1;
     return ESP_OK;
 }
 

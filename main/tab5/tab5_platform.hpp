@@ -24,7 +24,6 @@ enum : uint32_t {
 };
 
 void windowInit();
-void updateWindow(uint8_t* pixels);
 void key_poll();
 uint32_t keys_raw();
 uint32_t key_is_down(uint32_t mask);
@@ -33,10 +32,7 @@ uint32_t key_released(uint32_t mask);
 uint32_t key_first();
 extern std::map<int, std::string> keyToString;
 
-uint8_t* tab5RenderTarget();
 void tab5WaitTick();
-bool tab5BeginFrame();
-void tab5RenderStart();
 int apotrisMain();
 void tab5StartAudio();
 extern int rowStart;
@@ -50,3 +46,6 @@ bool tab5DotFont();
 void tab5SetDotFont(bool enabled);
 const u8* tab5FontTiles();
 void tab5SavePreferences();
+
+int tab5GamepadRate();
+int tab5GamepadBattery();

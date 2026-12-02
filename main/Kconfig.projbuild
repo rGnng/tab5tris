@@ -19,15 +19,22 @@ menu "Tab5tris"
             composition time on the ESP32-P4.
 
         config TAB5TRIS_DETAIL_FAST
-            bool "Fast (240x180 scene)"
+            bool "Fast (320x180 scene)"
 
         config TAB5TRIS_DETAIL_BALANCED
-            bool "Balanced (480x360 scene)"
+            bool "Balanced (640x360 scene)"
 
         config TAB5TRIS_DETAIL_NATIVE
             bool "Native (1280x720 scene)"
 
     endchoice
+
+    config TAB5TRIS_DEBUG_FPS
+        bool "Show live display FPS"
+        default n
+        help
+            Overlay the displayed game frames per second and measured panel
+            refresh rate in the upper-right corner.
 
     config TAB5TRIS_USB_FULL_LOW_SPEED
         bool "Run USB-A in full/low-speed compatibility mode"

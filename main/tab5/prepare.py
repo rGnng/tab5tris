@@ -80,16 +80,16 @@ write("version.h", (upstream / "include/version.h.in").read_text().replace("@ver
 renderer = (upstream / "source/liba_pc.cpp").read_text()
 renderer = replace_once(renderer, "#if !defined(WEB) && !defined(SWITCH)",
                         "#if !defined(WEB) && !defined(SWITCH) && !defined(TAB5)")
-renderer = replace_once(renderer, "framebuffer = (uint8_t*)malloc(4 * SCREEN_WIDTH * SCREEN_HEIGHT);",
-                        "framebuffer = tab5RenderTarget();")
+renderer = replace_once(renderer, "u8* framebuffer;\n", "")
+renderer = replace_once(renderer, "    framebuffer = (uint8_t*)malloc(4 * SCREEN_WIDTH * SCREEN_HEIGHT);\n", "")
+renderer = replace_once(renderer, "    free(framebuffer);\n", "")
 renderer = replace_once(renderer, "Tile tiles[TILEMAP_SIZE * TILEMAP_SIZE];",
                         "static Tile tiles[TILEMAP_SIZE * TILEMAP_SIZE];")
 renderer = replace_once(renderer, "    onVBlank();\n\n    showFPS();\n\n    TLN_UpdateFrame(0);\n\n    updateWindow(framebuffer);",
-                        "    tab5WaitTick();\n    onVBlank();\n    if (tab5BeginFrame()) {\n        tab5RenderStart();\n        TLN_UpdateFrame(0);\n        updateWindow(framebuffer);\n    }")
+                        "    onVBlank();\n    tab5WaitTick();")
 renderer = replace_once(renderer, "TLN_Init(SCREEN_WIDTH, SCREEN_HEIGHT, 4, 128, 0);",
                         "if (!TLN_Init(tab5hd::width, tab5hd::height, 4, 128, 0)) std::abort();")
-renderer = replace_once(renderer, "TLN_SetRenderTarget(framebuffer, 4 * SCREEN_WIDTH);",
-                        "TLN_SetRenderTarget(framebuffer, 4 * tab5hd::width);")
+renderer = replace_once(renderer, "    TLN_SetRenderTarget(framebuffer, 4 * SCREEN_WIDTH);\n", "")
 renderer = replace_once(renderer, "TLN_CreateTileset(512, 8, 8,",
                         "TLN_CreateTileset(512, tab5hd::tile, tab5hd::tile,")
 renderer = replace_once(renderer, "TLN_CreateBitmap(1024 * 8, 8, 8)",
@@ -230,7 +230,30 @@ draw = replace_once(draw,
     """            uint8_t color_index = mapping_1d
                 ? get_sprite_pixel_1d(sprite_pixels, pixel_x, pixel_y, sprite_w)
                 : sprite_pixels[pixel_y * sprite_pitch + pixel_x];""")
+draw = '#include "rgb565.h"\n' + draw
+draw = draw.replace("GetFramebufferLine(line)", "tab5VideoLine(line)")
+draw = draw.replace("GetFramebufferLine(nscan)", "tab5VideoLine(nscan)")
+draw = draw.replace("layer->palette->data[", "tab5Palette565(layer->palette)[")
+draw = draw.replace("palette->data[", "tab5Palette565(palette)[")
+draw = replace_once(draw, "const uint32_t* palette_data = palette->data;",
+                    "const uint32_t* palette_data = tab5Palette565(palette);")
+draw = replace_once(draw, "    /* next scanline */\n    engine->dirty = false;",
+                    "    tab5VideoLineReady(line);\n\n    /* next scanline */\n    engine->dirty = false;")
+draw = ("#include <stdint.h>\nextern uint32_t* tab5VideoLine(int line);\n"
+        "extern void tab5VideoLineReady(int line);\n" + draw)
 write("tilengine_draw.c", draw)
+
+palette = (tilengine / "src/Palette.c").read_bytes().decode("utf-8", errors="surrogateescape")
+palette = replace_once(palette, '#include "Palette.h"', '#include "rgb565.h"')
+palette = replace_once(palette, 'sizeof(struct Palette) + (4*entries)',
+                       'sizeof(struct Palette) + 2 * sizeof(uint32_t) * entries')
+palette = replace_once(palette, 'color->a = 255;\n\t\t}\n\t\tTLN_SetLastError',
+                       'color->a = 255;\n\t\t}\n\t\ttab5UpdatePalette565(palette, index);\n\t\tTLN_SetLastError')
+palette = replace_once(palette, 'dstptr  += sizeof(uint32_t);',
+                       'tab5UpdatePalette565(dst, c);\n\t\tdstptr  += sizeof(uint32_t);')
+palette = replace_once(palette, 'color_ptr += sizeof(uint32_t);',
+                       'tab5UpdatePalette565(palette, c);\n\t\tcolor_ptr += sizeof(uint32_t);')
+write("tilengine_palette.c", palette)
 
 
 # Create regular 8x8 glyphs and a compact 3x5 variant from the same face.

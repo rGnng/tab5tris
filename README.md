@@ -2,17 +2,19 @@
 
 An ESP32-P4 build of Apotris 4.2.0 for the M5Stack Tab5. It compiles the upstream game loop, title screen, modes and menus, and uses Tilengine with a 1280×720 panel output and selectable scene resolution. The Tab5 backend supplies USB input, frame timing, RGB565 MIPI-DSI output, and microSD saves.
 
-The Tab5 build preserves Apotris's artwork. **Settings → Tab5** controls panel brightness, master speaker volume, and the font. Choose Original or Dot Matrix, which is based on public-domain Font8x8. Music assets are omitted and the original sound effects use the Tab5 speaker.
+The Tab5 build preserves Apotris's artwork. **Settings → Tab5** controls panel brightness, output volume, and the font. Choose Original or Dot Matrix, which is based on public-domain Font8x8. The original sound effects play through the internal speaker or the 3.5 mm jack. Inserting a plug mutes the speaker and removing it restores the speaker.
 
-The LCD scans out at 1280×720 in every mode. Fast is the default and composes a 240×180 scene. Under **Tab5tris → Render resolution** in `idf.py menuconfig`, Balanced uses a 480×360 scene and Native composes a full 1280×720 scene with 32×32 tiles. Native detail takes longer to render on the ESP32-P4.
+The LCD scans out at 1280×720 in every mode. The default Fast mode builds a 320×180 RGB565 scene and expands each pixel to a sharp 4×4 block. It caches the expanded scene in both display buffers and rewrites tiles whose content changed. Under **Tab5tris → Render resolution** in `idf.py menuconfig`, Balanced uses a 640×360 scene with 2× expansion and Native composes a 1280×720 scene with 32×32 tiles.
 
 The Japanese arcade-style power-on self-test reports DSI refresh and USB initialization before the Apotris title screen. Landscape defaults to 180°. Use **Tab5tris → Landscape display rotation** in `idf.py menuconfig` to change it.
+
+Enable **Tab5tris → Show live display FPS** in `idf.py menuconfig` for an upper-right overlay with displayed game FPS and measured panel refresh.
 
 ## Controls
 
 On a USB keyboard, use the arrow keys to navigate, Enter to select, Z to go back, and Esc to pause. Default play controls are Left and Right to move, Down to soft drop, Up or Space to hard drop, X and Z to rotate, A to rotate 180°, C to hold, and S to activate Zone in modes that support it. Use Apotris's Controls menu to change bindings.
 
-The firmware reads USB HID gamepad descriptors, including hats, directional buttons, axes, and face buttons. Use an 8BitDo controller's wired USB HID mode when available. Button numbering and battery reporting depend on the controller's mode and descriptor. The serial console reports the measured input-report rate and any battery level exposed by the controller.
+The firmware accepts USB HID keyboard and gamepad connections while the game is running. The gamepad parser supports hats, directional buttons, axes, and face buttons. Use an 8BitDo controller's wired USB HID mode when available. Button numbering and battery reporting depend on the controller's mode and descriptor. **Settings → Tab5** shows the measured USB input-report rate and any battery level exposed by the controller.
 
 ## Build and install
 

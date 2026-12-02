@@ -9,14 +9,15 @@ list(TRANSFORM apotris_game PREPEND "${apotris_SOURCE_DIR}/source/")
 list(TRANSFORM apotris_game APPEND ".cpp")
 
 file(GLOB tilengine_core "${tilengine_SOURCE_DIR}/src/*.c")
-list(FILTER tilengine_core EXCLUDE REGEX "/(Test|Draw)\\.c$")
+list(FILTER tilengine_core EXCLUDE REGEX "/(Test|Draw|Palette|Blitters)\\.c$")
 
 idf_component_register(
     SRCS "main.cpp" "display.cpp" "usb_input.cpp" "keyboard_hid.cpp"
-        "tab5/platform.cpp" "tab5/audio.cpp"
+        "tab5/platform.cpp" "tab5/audio.cpp" "tab5/rgb565_blitters.c"
         "${APOTRIS_GENERATED}/entry.cpp" "${APOTRIS_GENERATED}/renderer.cpp" "${APOTRIS_GENERATED}/menu_system.cpp"
         "${APOTRIS_GENERATED}/assets.cpp" "${APOTRIS_GENERATED}/text.cpp" "${APOTRIS_GENERATED}/saving.cpp"
         "${APOTRIS_GENERATED}/qrcodegen.c" "${APOTRIS_GENERATED}/tilengine_draw.c"
+        "${APOTRIS_GENERATED}/tilengine_palette.c"
         "${apotris_SOURCE_DIR}/source/xoshiro128plusplus.c"
         ${apotris_game} ${tilengine_core}
     EMBED_FILES "${APOTRIS_GENERATED}/effects.pcm"
@@ -33,7 +34,10 @@ else()
 endif()
 target_compile_definitions(${COMPONENT_LIB} PRIVATE TAB5 TE TLN_EXCLUDE_WINDOW TAB5_TILE_SCALE=${tab5_scene_scale})
 set_source_files_properties("display.cpp" PROPERTIES COMPILE_OPTIONS "-O3")
+set_source_files_properties(${apotris_game} "${APOTRIS_GENERATED}/renderer.cpp"
+    PROPERTIES COMPILE_OPTIONS "-O2")
 set_source_files_properties(${tilengine_core} "${APOTRIS_GENERATED}/tilengine_draw.c"
+    "${APOTRIS_GENERATED}/tilengine_palette.c" "tab5/rgb565_blitters.c" "tab5/platform.cpp"
     PROPERTIES COMPILE_OPTIONS "-O3;-Wno-error=return-type;-Wno-error=format;-Wno-error=format-truncation;-Wno-error=stringop-truncation")
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-error=address -Wno-error=parentheses -Wno-error=unknown-pragmas -Wno-error=unused-label -Wno-error=incompatible-pointer-types)
 if(CONFIG_TAB5TRIS_USB_FULL_LOW_SPEED)
