@@ -68,6 +68,9 @@ std::atomic<int> publishedBands;
 TaskHandle_t gameTask;
 TaskHandle_t displayTask;
 const char* renderScene;
+#ifdef CONFIG_TAB5TRIS_DEBUG_FPS
+extern "C" uint32_t tab5RasterCycles[5];
+#endif
 void renderFrame();
 void displayWorker(void*);
 
@@ -450,6 +453,9 @@ void renderFrame()
     renderScene = dynamic_cast<GameScene*>(scene) ? "game" : dynamic_cast<TitleScene*>(scene) ? "title" : "menu";
     publishedBands.store(0, std::memory_order_relaxed);
     transferPending.store(true, std::memory_order_release);
+#ifdef CONFIG_TAB5TRIS_DEBUG_FPS
+    std::fill_n(tab5RasterCycles, 5, 0);
+#endif
     TLN_UpdateFrame(0);
     rasterDone = esp_timer_get_time();
     fps = display->scanout().refreshHz();
@@ -465,6 +471,9 @@ void recordFrames(int64_t now, int64_t copyTime, size_t copied, const tab5tris::
     static int64_t composeTime, transferTime, longest;
     static int64_t peakRaster, peakTail;
     static size_t peakBytes;
+#ifdef CONFIG_TAB5TRIS_DEBUG_FPS
+    static uint32_t peakCycles[5];
+#endif
     static uint64_t bytesWritten;
     static unsigned submitted;
     static const char* lastScene;
@@ -486,6 +495,9 @@ void recordFrames(int64_t now, int64_t copyTime, size_t copied, const tab5tris::
         peakRaster = rasterDone - renderStarted;
         peakTail = now - rasterDone;
         peakBytes = copied;
+#ifdef CONFIG_TAB5TRIS_DEBUG_FPS
+        std::copy_n(tab5RasterCycles, 5, peakCycles);
+#endif
     }
     if (++submitted == 288) {
         const uint32_t boundaries = scanout.boundaries - sampleBoundary;
@@ -495,9 +507,16 @@ void recordFrames(int64_t now, int64_t copyTime, size_t copied, const tab5tris::
                  (submitted - 1) * 1000000.0 / (now - sampleStart), scanout.refreshHz(), missed,
                  composeTime / (1000.0 * submitted), transferTime / (1000.0 * submitted),
                  bytesWritten / (1024.0 * submitted), longest / 1000.0);
-        if (missed)
+        if (missed) {
             ESP_LOGI("apotris", "Slowest frame %.0f KiB, %.2f ms through raster, %.2f ms after raster",
                 peakBytes / 1024.0, peakRaster / 1000.0, peakTail / 1000.0);
+#ifdef CONFIG_TAB5TRIS_DEBUG_FPS
+            const double cyclesPerMs = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ * 1000.0;
+            ESP_LOGI("apotris", "Raster breakdown ms %.2f background, %.2f sprites, %.2f foreground, %.2f priority sprites, %.2f tile cache",
+                peakCycles[0] / cyclesPerMs, peakCycles[1] / cyclesPerMs, peakCycles[2] / cyclesPerMs,
+                peakCycles[3] / cyclesPerMs, peakCycles[4] / cyclesPerMs);
+#endif
+        }
         sampleStart = now;
         sampleBoundary = scanout.boundaries;
         composeTime = transferTime = longest = 0;

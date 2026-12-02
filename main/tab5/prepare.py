@@ -306,6 +306,29 @@ draw = replace_once(draw, "const uint32_t* palette_data = palette->data;",
                     "const uint32_t* palette_data = tab5Palette565(palette);")
 draw = replace_once(draw, "    /* next scanline */\n    engine->dirty = false;",
                     "    tab5VideoLineReady(line);\n\n    /* next scanline */\n    engine->dirty = false;")
+# Measure the worst frame's compositor work in debug builds. The hardware
+# cycle counter also records stalls within each section.
+draw = """#ifdef ESP_PLATFORM
+#include "sdkconfig.h"
+#endif
+#ifdef CONFIG_TAB5TRIS_DEBUG_FPS
+#include "esp_cpu.h"
+uint32_t tab5RasterCycles[5];
+#define TAB5_RASTER_START() uint32_t checkpoint = esp_cpu_get_cycle_count()
+#define TAB5_RASTER_END(section) do { \\
+    const uint32_t now = esp_cpu_get_cycle_count(); \\
+    tab5RasterCycles[section] += now - checkpoint; \\
+    checkpoint = now; \\
+} while (0)
+#else
+#define TAB5_RASTER_START() ((void)0)
+#define TAB5_RASTER_END(section) ((void)0)
+#endif
+""" + draw
+draw = replace_once(draw, "bool DrawScanline(void) {\n", "bool DrawScanline(void) {\n    TAB5_RASTER_START();\n")
+for section, label in enumerate(("/* draw regular sprites */", "/* draw background layers with priority */",
+                                 "/* draw sprites with priority */", "tab5VideoLineReady(line);", "/* next scanline */")):
+    draw = replace_once(draw, "    " + label, f"    TAB5_RASTER_END({section});\n    " + label)
 draw = ("#include <stdint.h>\nextern uint32_t* tab5VideoLine(int line);\n"
         "extern void tab5VideoLineReady(int line);\n" + draw)
 write("tilengine_draw.c", draw)
