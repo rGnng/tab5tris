@@ -71,7 +71,7 @@ The firmware accepts hot-plugged USB HID devices and can use one keyboard and on
 
 The gamepad parser supports hats, directional buttons, axes, and face buttons. The 8BitDo Pro 3 also works through its included 2.4 GHz USB receiver. The firmware supports the receiver's XInput and Switch-compatible USB modes as well as standard HID gamepads. **Settings → Tab5** shows the controller report rate and battery level. When the controller reports its battery level, the main menu shows it beside the controller icon and gameplay shows an amber warning at 25% or below.
 
-Use **Settings → Controls → Rumble** to set the strength and try **Test Rumble** on a supported XInput or Switch-compatible USB controller.
+Use **Settings → Controls → Rumble** to set the strength and try **Test Rumble** on a supported XInput or Switch-compatible USB controller. Piece locks and clears use a firm two-tick pulse of about 33 ms.
 
 ## Build and install
 

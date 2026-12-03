@@ -4,6 +4,7 @@
 #include "game_settings.hpp"
 #include "nvs.h"
 #include "options.hpp"
+#include "rumblePatterns.hpp"
 #include "scene.hpp"
 #include "sceneAudio.hpp"
 #include "sceneColorEditor.hpp"
@@ -46,7 +47,6 @@ int settingsAttempts;
 bool editedHandling;
 std::vector<uint8_t> settingsBlob, pendingSettingsBlob;
 uint16_t lastRumble;
-uint16_t peakRumble;
 uint32_t keys, previousKeys;
 int brightness = 60, volume = 70;
 bool dotFont = true;
@@ -350,8 +350,21 @@ void checkFrame()
             savefile->settings.rumbleStrength = 8;
             TestRumbleElement testPattern;
             testPattern.action();
-        } else if (frame == 32) {
-            expect(peakRumble == 5 && lastRumble == 0, "the test pulse runs at its gameplay strength and stops");
+        } else if (frame == 9 || frame == 10) {
+            expect(lastRumble == 7, "the placement preview starts immediately at full pulse strength");
+            frameCounter = 1;
+        } else if (frame == 11) {
+            expect(lastRumble == 0, "the placement pulse stops after two ticks even when the game counter resets");
+            savefile->settings.rumbleStrength = 4;
+            rumblePattern(RUMBLE_PERFECT_CLEAR);
+        } else if (frame == 12 || frame == 13) {
+            expect(lastRumble == 4, "the clear pulse respects the user's strength setting");
+        } else if (frame == 14) {
+            expect(lastRumble == 0, "the clear pulse stops without a tail");
+            savefile->settings.rumbleStrength = 0;
+            rumblePattern(RUMBLE_QUAD);
+        } else if (frame == 15) {
+            expect(lastRumble == 0, "Off suppresses the pulse");
             passed = true;
         }
         return;
@@ -541,7 +554,6 @@ void initRumble() {}
 void rumbleOutput(uint16_t strength)
 {
     lastRumble = strength;
-    peakRumble = std::max(peakRumble, strength);
 }
 void rumbleStop() { lastRumble = 0; }
 void loadSavefile()

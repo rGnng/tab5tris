@@ -706,9 +706,49 @@ qr = (upstream / "source/qrcodegen.c").read_text()
 write("qrcodegen.c", replace_once(qr, "void assert(bool success) {}", "#include <assert.h>"))
 
 rumble = (upstream / "source/rumblePatterns.cpp").read_text()
-write("rumble_patterns.cpp", replace_once(rumble,
+rumble = replace_once(rumble,
     "#if defined(SWITCH) || defined(PORTMASTER) || defined(WEB) || defined(PC) || defined(ANDROID)",
-    "#if defined(SWITCH) || defined(PORTMASTER) || defined(WEB) || defined(PC) || defined(ANDROID) || defined(TAB5)"))
+    "#if defined(SWITCH) || defined(PORTMASTER) || defined(WEB) || defined(PC) || defined(ANDROID) || defined(TAB5)")
+# Two ticks give the motors a firm hit while allowing Switch USB writes to
+# stay 30 ms apart. Apply full amplitude on the first tick, then stop cleanly.
+impact_strengths = {
+    "PLACE": 7,
+    "ZONE_RIPPLE": 5,
+    "CLASSIC_CLEAR": 8,
+    "SINGLE": 8,
+    "DOUBLE": 8,
+    "TRIPLE": 8,
+    "QUAD": 8,
+    "QUAD_B2B": 8,
+    "PERFECT_CLEAR": 8,
+    "TSPIN": 8,
+    "TSPIN_B2B": 8,
+    "TSPIN_MINI": 6,
+    "LEVEL_UP": 7,
+    "REGRET": 5,
+    "COOL": 7,
+    "OCTORIS": 8,
+    "DODECATRIS": 8,
+    "DECAHEXATRIS": 8,
+    "PERFECTRIS": 8,
+    "ULTIMATRIS": 8,
+    "YOUWIN": 8,
+    "YOULOSE": 5,
+    "SECRET": 8,
+}
+for event, strength in impact_strengths.items():
+    start = rumble.index(f"DEFINE_RUMBLE_SEQUENCE_DATA(RUMBLE_{event},")
+    end = rumble.index("\n);", start) + len("\n);")
+    rumble = rumble[:start] + f"DEFINE_RUMBLE_SEQUENCE_DATA(RUMBLE_{event}, RumbleSequencePart{{2, {strength}}},);" + rumble[end:]
+
+# Track elapsed ticks locally since the game's statistics can reset frameCounter.
+rumble = replace_once(rumble, "    int partEndFrame;\n", "")
+rumble = replace_once(rumble, "    .partEndFrame = 0,\n", "")
+rumble = replace_once(rumble, "            .partEndFrame = frameCounter + newSequenceData->data[0].frames,\n", "")
+rumble = replace_once(rumble, "            s_state.partEndFrame = frameCounter + s_state.sequenceData[s_state.partIndex].frames;\n", "")
+rumble = replace_once(rumble, "    if (frameCounter > s_state.partEndFrame)",
+                      "    if (s_state.partTick >= static_cast<u32>(s_state.sequenceData[s_state.partIndex].frames))")
+write("rumble_patterns.cpp", rumble)
 
 controls = (upstream / "include/sceneControls.hpp").read_text()
 write("sceneControls.hpp", replace_once(controls,
