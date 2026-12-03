@@ -195,5 +195,5 @@ void playNextSong() {}
 std::string getDisplayTrackName(int) { return {}; }
 void toggleSong(int, int, bool) {}
 bool getSongState(int, int) { return false; }
-void checkSongs() { savefile->settings.volume = 0; }
+void checkSongs() {}
 void stopMusic() {}

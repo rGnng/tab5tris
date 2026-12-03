@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "platform.hpp"
 #include "def.h"
+#include "game_settings.hpp"
+#include "nvs.h"
 #include "options.hpp"
 #include "scene.hpp"
 #include "sceneAudio.hpp"
@@ -21,7 +23,9 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string_view>
+#include <vector>
 
 namespace {
 std::string_view test, target;
@@ -36,6 +40,11 @@ bool requestedPause;
 bool passed;
 bool leavingOptions;
 int savedPreferences;
+int settingsPass;
+int settingsWrites;
+int settingsAttempts;
+bool editedHandling;
+std::vector<uint8_t> settingsBlob, pendingSettingsBlob;
 uint16_t lastRumble;
 uint16_t peakRumble;
 uint32_t keys, previousKeys;
@@ -123,7 +132,20 @@ uint32_t selectOption(const SimpleListScene& list, std::string_view option)
 
 uint32_t scriptedKeys()
 {
-    if (test == "small_text" || test == "rumble") return 0;
+    if (test == "small_text" || test == "rumble" || test == "settings_migration") return 0;
+    if (test == "settings_nvs") {
+        if (const auto* menu = dynamic_cast<MainMenuScene*>(scene)) return selectOption(*menu, "Settings");
+        if (const auto* menu = dynamic_cast<SettingsScene*>(scene))
+            return editedHandling ? KEY_B : selectOption(*menu, "Handling");
+        if (dynamic_cast<HandlingOptionScene*>(scene)) {
+            if (editedHandling) return KEY_B;
+            editedHandling = true;
+            return KEY_RIGHT;
+        }
+        if (const auto* prompt = dynamic_cast<ConfirmSaveScene*>(scene))
+            return settingsPass == 0 && prompt->cancel ? KEY_LEFT : KEY_CONFIRM;
+        return 0;
+    }
     if (test == "attract")
         return frame >= 2300 && dynamic_cast<GameScene*>(scene) ? KEY_CONFIRM : 0;
     if (test == "demo_off") return frame == 216 ? KEY_B : 0;
@@ -270,6 +292,40 @@ void checkFrame()
 {
     if (frame == 8)
         expect(dynamic_cast<MainMenuScene*>(scene), "boot opens the main menu without input");
+    if (test == "settings_nvs") {
+        if (frame == 8)
+            expect(settingsBlob.empty() && savefile->settings.das == 11, "defaults load without microSD or NVS");
+        if (editedHandling && dynamic_cast<MainMenuScene*>(scene)) {
+            expect(settingsWrites == 1 && settingsAttempts == 2 && savefile->settings.das == 9,
+                   "Save retries a failed NVS write and discarding a later edit performs no write");
+            editedHandling = false;
+            if (++settingsPass == 2) {
+                loadSave();
+                expect(savefile->settings.das == 9 && settingsWrites == 1,
+                       "the chosen handling setting reloads without microSD");
+                passed = true;
+            }
+        }
+        return;
+    }
+    if (test == "settings_migration") {
+        if (frame != 8) return;
+        expect(settingsWrites == 1 && savefile->settings.das == 16, "import settings from an existing save");
+        Save otherCard{};
+        otherCard.settings.das = 8;
+        otherCard.stats.gamesCompleted = 25;
+        tab5tris::loadGameSettings(otherCard, true);
+        expect(otherCard.settings.das == 16 && otherCard.settings.rumbleStrength == 6 &&
+               otherCard.settings.keys.rotateCW == KEY_R && otherCard.customSkins[0].board.data[0] == 0x12121212 &&
+               otherCard.customPalettes[0][0][0] == 0x001f && otherCard.stats.gamesCompleted == 25 && settingsWrites == 1,
+               "NVS takes precedence over microSD settings and leaves progress intact");
+        settingsBlob.resize(8);
+        otherCard.settings.das = 8;
+        tab5tris::loadGameSettings(otherCard, true);
+        expect(otherCard.settings.das == 8 && settingsWrites == 1, "an invalid record leaves fallback settings intact");
+        passed = true;
+        return;
+    }
     if (test == "small_text") {
         if (frame != 8) return;
         const auto pixel = [](int tile, int x, int y) {
@@ -469,7 +525,7 @@ void playNextSong() {}
 std::string getDisplayTrackName(int) { return {}; }
 void toggleSong(int, int, bool) {}
 bool getSongState(int, int) { return false; }
-void checkSongs() { savefile->settings.volume = 0; }
+void checkSongs() {}
 void stopMusic() {}
 void sfx(int) {}
 void sfxRate(int, float) {}
@@ -488,9 +544,52 @@ void rumbleOutput(uint16_t strength)
     peakRumble = std::max(peakRumble, strength);
 }
 void rumbleStop() { lastRumble = 0; }
-void loadSavefile() { savefile = new Save{}; }
+void loadSavefile()
+{
+    savefile = new Save{};
+    if (test != "settings_migration") return;
+    savefile->platform = PLATFORM;
+    savefile->newGame = SAVE_TAG;
+    savefile->settings.das = 16;
+    savefile->settings.rumbleStrength = 6;
+    savefile->settings.keys.rotateCW = KEY_R;
+    savefile->customSkins[0].board.data[0] = 0x12121212;
+    savefile->customPalettes[0][0][0] = 0x001f;
+}
 void saveSavefile() {}
 std::string getSavefilePath() { return {}; }
+
+esp_err_t nvs_open(const char* ns, int mode, nvs_handle_t* handle)
+{
+    expect(std::string_view(ns) == "apotris_tab5", "the game uses its own NVS namespace");
+    *handle = mode;
+    return ESP_OK;
+}
+esp_err_t nvs_get_blob(nvs_handle_t, const char* key, void* value, size_t* size)
+{
+    expect(std::string_view(key) == "game_settings", "the game setting key is separate from Tab5 preferences");
+    if (settingsBlob.empty()) return ESP_ERR_NVS_NOT_FOUND;
+    if (*size < settingsBlob.size()) return ESP_ERR_NVS_INVALID_LENGTH;
+    *size = settingsBlob.size();
+    std::memcpy(value, settingsBlob.data(), *size);
+    return ESP_OK;
+}
+esp_err_t nvs_set_blob(nvs_handle_t handle, const char* key, const void* value, size_t size)
+{
+    expect(handle == NVS_READWRITE && std::string_view(key) == "game_settings", "write game settings through NVS");
+    if (++settingsAttempts == 1 && test == "settings_nvs") return -1;
+    const auto* bytes = static_cast<const uint8_t*>(value);
+    pendingSettingsBlob.assign(bytes, bytes + size);
+    return ESP_OK;
+}
+esp_err_t nvs_commit(nvs_handle_t handle)
+{
+    expect(handle == NVS_READWRITE && !pendingSettingsBlob.empty(), "commit the game settings blob");
+    settingsBlob = std::move(pendingSettingsBlob);
+    ++settingsWrites;
+    return ESP_OK;
+}
+void nvs_close(nvs_handle_t) { pendingSettingsBlob.clear(); }
 
 void key_poll()
 {

@@ -545,7 +545,8 @@ entry = entry.replace("loadTiles(2, 1, font1tiles_bin, font1tiles_bin_size / 32)
 write("entry.cpp", entry)
 
 menu_screen = (upstream / "source/screenTitle.cpp").read_text()
-menu_screen = replace_once(menu_screen, "#include <list>\n", '#include "levels.hpp"\n#include <iterator>\n#include <list>\n')
+menu_screen = replace_once(menu_screen, "#include <list>\n",
+                           '#include "game_settings.hpp"\n#include "levels.hpp"\n#include <iterator>\n#include <list>\n')
 menu_screen = replace_once(menu_screen, '"Stats",  "Links",', '"Stats",')
 menu_screen = replace_once(menu_screen, "new DonateLinkScene(true)", "new CreditsScene()")
 menu_screen = replace_once(menu_screen, "int titleFloat = 0;\nOBJ_ATTR* titleSprites[2];\n\n", "")
@@ -618,6 +619,25 @@ menu_screen = replace_once(menu_screen, "void MainMenuScene::init() {", """void 
         demo = false;
         enableBot = false;
     }""")
+menu_screen = replace_once(menu_screen, """            savefile->settings.menuKeys = menuKeys;
+
+            checkCustomSkins();
+
+            if (type == 1)
+                exportAllSkinFiles();
+
+            saveSavefile();""", """            const auto activeKeys = savefile->settings.menuKeys;
+            savefile->settings.menuKeys = menuKeys;
+            checkCustomSkins();
+
+            if (!tab5tris::saveGameSettings(*savefile)) {
+                savefile->settings.menuKeys = activeKeys;
+                aprint("Could not save", 8, 10);
+                return true;
+            }
+
+            if (type == 1)
+                exportAllSkinFiles();""")
 menu_screen = replace_once(menu_screen, "MainMenuScene::~MainMenuScene() {", """MainMenuScene::~MainMenuScene() {
     if (saveLevelsIn > 0)
         tab5SavePreferences();""")
@@ -647,6 +667,14 @@ assert game.count("new TitleScene()") == 2
 write("game.cpp", game.replace("new TitleScene()", "new MainMenuScene()"))
 
 saving = (upstream / "source/saving.cpp").read_text()
+saving = '#include "game_settings.hpp"\n' + saving
+saving = replace_once(saving, "    savefile = new Save();\n    loadSavefile();",
+                      "    loadSavefile();\n    const auto legacyTag = savefile->newGame;")
+saving = replace_once(saving, "        savefile = new Save();\n\n        setDefaults(savefile, 0);",
+                      "        delete savefile;\n        savefile = new Save();\n\n        setDefaults(savefile, 0);")
+saving = replace_once(saving, "    saveSavefile();\n}",
+                      "    tab5tris::loadGameSettings(*savefile, legacyTag >= 0x4b && legacyTag <= SAVE_TAG);\n"
+                      "    saveSavefile();\n}")
 saving = replace_once(saving, ".rotate180 = UNBOUND,", ".rotate180 = KEY_180,")
 saving = replace_once(saving, ".zone = KEY_SELECT,", ".zone = KEY_L,")
 start = saving.index("MenuKeys getDefaultMenuKeys() {")
@@ -656,6 +684,24 @@ menu = replace_once(menu, ".confirm = KEY_A,", ".confirm = KEY_A | KEY_CONFIRM,"
 menu = replace_once(menu, ".cancel = KEY_B,", ".cancel = KEY_B | KEY_START,")
 menu = replace_once(menu, ".reset = UNBOUND,", ".reset = KEY_RESET,")
 write("saving.cpp", saving[:start] + menu + saving[end:])
+
+game_menus = (upstream / "source/menus.cpp").read_text()
+game_menus = '#include "game_settings.hpp"\n' + game_menus
+game_menus = replace_once(game_menus, """                    if (previousSettings != nullptr)
+                        *previousSettings = savefile->settings;
+                    saveSavefile();
+                    naprint(
+                        "Graphics Saved!",""", """                    const bool saved = tab5tris::saveGameSettings(*savefile);
+                    if (saved) {
+                        if (previousSettings != nullptr)
+                            *previousSettings = savefile->settings;
+                        saveSavefile();
+                    } else {
+                        savefile->settings.journey = true;
+                    }
+                    naprint(
+                        saved ? "Graphics Saved!" : "Could not save",""")
+write("game_menus.cpp", game_menus)
 qr = (upstream / "source/qrcodegen.c").read_text()
 write("qrcodegen.c", replace_once(qr, "void assert(bool success) {}", "#include <assert.h>"))
 

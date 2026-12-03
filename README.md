@@ -77,7 +77,7 @@ Use **Settings → Controls → Rumble** to set the strength and try **Test Rumb
 
 Activate ESP-IDF 5.5.6, then run `idf.py build`. The first configure fetches the pinned upstream Apotris, Tilengine and font source revisions. The app image is `build/tab5tris.bin`. Install it as an app in M5Launcher. The default config targets early ESP32-P4 silicon, including the Tab5 with revision v1.3.
 
-The Tab5 build includes the upstream offline modes. Network multiplayer and desktop shaders require platform support beyond this build. The native save is stored as `Apotris.sav` on the microSD.
+The Tab5 build includes the upstream offline modes. Network multiplayer and desktop shaders require platform support beyond this build. Settings, custom skins, and custom palettes are saved to the Tab5's internal NVS. The first boot with an existing `Apotris.sav` imports its settings if NVS has no saved game settings yet. Scores, statistics, and replays continue to use the microSD card.
 
 ## Testing
 
