@@ -71,12 +71,14 @@ constexpr int fpsWidth = 16 * hudGlyphWidth;
 constexpr int fpsLeft = fpsRight - fpsWidth;
 constexpr int lowBatteryPercent = 20;
 constexpr int lowControllerBatteryPercent = 25;
+constexpr int64_t inputWarningHalfPeriodUs = 500'000;
 struct HudStatus {
     tab5tris::BatteryReading battery;
     tab5tris::UsbInputPresence usb;
     const u8* font = nullptr;
     int controllerBattery = -1;
     bool controllerLow = false;
+    bool showInputWarning = false;
     int fpsTenths = -1;
     int panelTenths = -1;
 };
@@ -499,7 +501,8 @@ bool sameStatus(const HudStatus& a, const HudStatus& b)
 {
     return a.battery.percent == b.battery.percent && a.battery.state == b.battery.state &&
            a.usb.keyboard == b.usb.keyboard && a.usb.gamepad == b.usb.gamepad &&
-           a.controllerBattery == b.controllerBattery && a.controllerLow == b.controllerLow && a.font == b.font;
+           a.controllerBattery == b.controllerBattery && a.controllerLow == b.controllerLow &&
+           a.showInputWarning == b.showInputWarning && a.font == b.font;
 }
 
 bool sameFps(const HudStatus& a, const HudStatus& b)
@@ -509,7 +512,8 @@ bool sameFps(const HudStatus& a, const HudStatus& b)
 
 bool showStatus(const HudStatus& status)
 {
-    return status.battery.percent >= 0 || status.usb.keyboard || status.usb.gamepad || status.controllerLow;
+    return status.battery.percent >= 0 || status.usb.keyboard || status.usb.gamepad || status.controllerLow ||
+           status.showInputWarning;
 }
 
 void restoreHud(int back, int left, int width)
@@ -532,6 +536,12 @@ void sampleHud(const tab5tris::Scanout& scanout, bool mainMenu, bool playing)
     }
     if (mainMenu)
         hud.usb = tab5tris::usbInputPresence();
+    static int64_t inputMissingSince = 0;
+    const bool inputMissing = mainMenu && !hud.usb.keyboard && !hud.usb.gamepad;
+    if (!inputMissing) inputMissingSince = 0;
+    else if (inputMissingSince == 0) inputMissingSince = renderStarted;
+    hud.showInputWarning = inputMissing &&
+        ((renderStarted - inputMissingSince) / inputWarningHalfPeriodUs) % 2 == 0;
     hud.controllerLow = playing && gamepadBattery >= 0 && gamepadBattery <= lowControllerBatteryPercent;
     hud.controllerBattery = hud.usb.gamepad || hud.controllerLow ? gamepadBattery : -1;
     hud.font = tab5FontTiles();
@@ -723,6 +733,8 @@ bool drawStatusOverlay(int first, int end, const HudStatus& previous)
         hudIcon(canvas, left, keyboard, hudInk);
         left += iconWidth + iconGap;
     }
+    if (hud.showInputWarning)
+        hudIcon(canvas, left, gamepadDisconnected, hudWarning);
     if (hud.usb.gamepad || hud.controllerLow) {
         const auto color = hud.controllerLow ? hudWarning : hudInk;
         char percent[20]{};

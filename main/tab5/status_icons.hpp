@@ -22,6 +22,16 @@ inline constexpr Icon gamepad{
     0xc003, 0xc7e3, 0xcc33, 0xd81b, 0xf00f, 0x6006, 0x0000, 0x0000,
 };
 
+inline constexpr Icon gamepadDisconnected = [] {
+    auto icon = gamepad;
+    for (int row = 1; row < 15; ++row) {
+        const auto slash = 1u << (15 - row);
+        const auto gap = (slash << 1) | (slash >> 1);
+        icon[row] = (icon[row] & ~gap) | slash;
+    }
+    return icon;
+}();
+
 inline constexpr Icon batteryLow{
     0x0000, 0x0000, 0x0000, 0x0000, 0x3fff, 0x2001, 0x2001, 0xe001,
     0xe001, 0x2001, 0x2001, 0x3fff, 0x0000, 0x0000, 0x0000, 0x0000,
