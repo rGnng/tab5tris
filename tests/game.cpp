@@ -510,8 +510,12 @@ void checkFrame()
             }
             if (options->listStart == 3 && !options->moving) {
                 const auto* last = options->labels[2];
+                const auto* rateLabel = options->labels[0];
+                const auto* rateValue = options->wordSprites[0];
                 expect(last->text == "Controller battery" && last->sprites[0]->enabled,
                        "scrolling brings the last Tab5 row into view");
+                expect(rateLabel->sprites[0]->x + rateLabel->width + 4 <= rateValue->sprites[0]->x,
+                       "the controller report rate fits beside its label");
                 sawLastTab5Row = true;
             }
             const auto value = [&](std::string_view label) {
@@ -519,7 +523,7 @@ void checkFrame()
                     if (item->getLabel() == label) return item->getCurrentOption();
                 return std::string{};
             };
-            expect(value("Controller report rate") == "125 Hz",
+            expect(value("Controller Rate") == "125 Hz",
                    "Settings labels the controller report rate");
             expect(value("Controller battery") == "75%",
                    "Settings labels and shows controller battery");

@@ -105,7 +105,7 @@ class Tab5ControllerStatus : public Element {
 public:
     explicit Tab5ControllerStatus(bool battery) : battery_(battery) {}
 
-    std::string getLabel() override { return battery_ ? "Controller battery" : "Controller report rate"; }
+    std::string getLabel() override { return battery_ ? "Controller battery" : "Controller Rate"; }
     bool isSelectable() override { return false; }
 
     std::string getCurrentOption() override {
