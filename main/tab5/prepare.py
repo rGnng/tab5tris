@@ -705,6 +705,27 @@ list_scene = replace_once(list_scene,
     "        const auto& label = optionLabel(option);\n"
     "        if (refreshText)\n            wordSprites[index]->setText(label);\n\n"
     "        int len = getVariableWidth(label);")
+a = list_scene.index("void OptionListScene::init()")
+b = list_scene.index("bool OptionListScene::control()", a)
+layout = list_scene[a:b]
+layout = replace_once(layout,
+    """    for (int i = 0; i < 7; i++)
+        labels[i] = new WordSprite(MAX_WORD_SPRITES + i,
+                                   32 + 3 * MAX_WORD_SPRITES + i * 5,
+                                   512 + i * 20, true);""",
+    """    const int labelCount = elementMax + 2;
+    // The compact page needs more label tiles. They fit between the value
+    // tiles (256–399) and the scrolling description (672 onwards).
+    const int labelTiles = labelCount > 7 ? 400 : 512;
+    for (int i = 0; i < labelCount; i++)
+        labels[i] = new WordSprite(MAX_WORD_SPRITES + i,
+                                   32 + 3 * MAX_WORD_SPRITES + i * 5,
+                                   labelTiles + i * 20, true);""")
+layout = replace_once(layout, "    const int space = 1;\n", "")
+layout = replace_once(layout, "(movingDirection) * (space + 1) * 8", "movingDirection * rowPitch")
+layout = replace_once(layout, "startY + 8 * (space + 1) * i", "startY + rowPitch * i")
+layout = replace_once(layout, "(elementMax + 2) * (1 + space) * 8", "(elementMax + 2) * rowPitch")
+list_scene = list_scene[:a] + layout + list_scene[b:]
 write("scene.cpp", list_scene)
 
 game = (upstream / "source/game.cpp").read_text()
@@ -937,4 +958,11 @@ scene = replace_once(scene, "        std::list<std::string> result = menuOptions
                      "        result.insert(++afterPlay, {\"Brightness\", \"Volume\"});")
 scene = replace_once(scene, "    ~MainMenuScene();",
                      "    ~MainMenuScene();\n    const std::string& optionLabel(const std::string& option) const override;")
+scene = replace_once(scene, "    WordSprite* labels[7];", "    WordSprite* labels[10]{};")
+scene = replace_once(scene, "    const int elementMax = 5;",
+                     """    const int elementMax;
+    const int rowPitch;
+
+    explicit OptionListScene(bool compact = false)
+        : elementMax(compact ? 8 : 5), rowPitch(compact ? 12 : 16) {}""")
 write("scene.hpp", scene)

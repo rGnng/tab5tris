@@ -58,6 +58,7 @@ int brightness = 60, volume = 70;
 bool dotFont = true;
 tab5tris::Tab5Settings deviceSettings;
 int buttonTestRuns;
+bool sawTenTab5Rows, sawLastTab5Row;
 std::array<uint32_t, tab5hd::width * tab5hd::height> pixels;
 
 struct MenuAdjustment {
@@ -491,6 +492,22 @@ void checkFrame()
     }
     if (test == "options") {
         if (const auto* options = dynamic_cast<Tab5OptionsScene*>(scene)) {
+            if (options->listStart == 0 && !options->moving) {
+                const auto* first = options->labels[0]->sprites[0];
+                const auto* tenth = options->labels[9];
+                expect(tenth && tenth->text == "Skip High Score Name" && tenth->sprites[0]->enabled,
+                       "ten Tab5 settings are visible without scrolling");
+                expect(tenth->sprites[0]->y - first->y == 9 * 12 &&
+                           tenth->sprites[0]->y + 8 <= options->scrollingText[0]->sprites[0]->y,
+                       "all ten rows fit above the footer");
+                sawTenTab5Rows = true;
+            }
+            if (options->listStart == 3 && !options->moving) {
+                const auto* last = options->labels[2];
+                expect(last->text == "Controller battery" && last->sprites[0]->enabled,
+                       "scrolling brings the last Tab5 row into view");
+                sawLastTab5Row = true;
+            }
             const auto value = [&](std::string_view label) {
                 for (auto* item : options->elementList)
                     if (item->getLabel() == label) return item->getCurrentOption();
@@ -516,6 +533,7 @@ void checkFrame()
                    "main menu reflects changes in Settings");
             expect(savedPreferences > 0, "settings requested persistence on exit");
             expect(buttonTestRuns == 1, "Button Test is reachable from the options menu");
+            expect(sawTenTab5Rows && sawLastTab5Row, "Tab5 shows the expanded list at both ends");
             passed = true;
         }
         return;

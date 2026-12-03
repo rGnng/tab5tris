@@ -119,6 +119,8 @@ private:
 
 class Tab5OptionsScene : public OptionListScene {
 public:
+    Tab5OptionsScene() : OptionListScene(true) {}
+
     std::string name() override { return "Tab5"; }
 
     std::list<Element*> getElementList() override {
