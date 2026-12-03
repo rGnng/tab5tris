@@ -42,7 +42,7 @@ Leave attract mode running for at least 30 minutes after `Presenting game` appea
 
 ## Settings
 
-Select **Brightness** or **Volume** in the main menu and use Left or Right to change the level from 0 to 9. Level 0 sets the display to 1% brightness or mutes the volume. Level 9 is 100%, with roughly even steps in between. Changes save automatically.
+Select **Brightness** or **Volume** in the main menu or in **Settings → Tab5**. Use Left or Right to change the shared level from 0 to 9. Level 0 sets the display to 1% brightness or mutes the volume. Level 9 is 100%, with roughly even steps in between. Changes save automatically.
 
 The Tab5 build preserves Apotris's artwork. **Settings → Tab5** controls panel brightness, output volume, and the font. Choose Original or Dot Matrix, which is based on public-domain Font8x8. The original sound effects play through the internal speaker or the 3.5 mm jack. Inserting a plug mutes the speaker and removing it restores the speaker.
 
@@ -69,7 +69,7 @@ On a USB keyboard, use the arrow keys to navigate, Enter to select, Z to go back
 
 The firmware accepts hot-plugged USB HID devices and can use one keyboard and one gamepad together through a USB hub. Keep **USB Mode** on **Compatibility** when connecting full- or low-speed peripherals through a high-speed hub. The main menu shows an icon for each connected input device, and **Button Test** shows their inputs separately. [ESP32-P4 USB host and hub support](https://docs.espressif.com/projects/esp-usb/en/latest/esp32p4/usb_host.html)
 
-The gamepad parser supports hats, directional buttons, axes, and face buttons. The 8BitDo Pro 3 also works through its included 2.4 GHz USB receiver. The firmware supports the receiver's XInput and Switch-compatible USB modes as well as standard HID gamepads. Button numbering and battery reporting depend on the controller's mode and descriptor. **Settings → Tab5** shows the measured USB input-report rate and any battery level exposed by the controller.
+The gamepad parser supports hats, directional buttons, axes, and face buttons. The 8BitDo Pro 3 also works through its included 2.4 GHz USB receiver. The firmware supports the receiver's XInput and Switch-compatible USB modes as well as standard HID gamepads. **Settings → Tab5** shows the controller report rate and battery level. When the controller reports its battery level, the main menu shows it beside the controller icon and gameplay shows an amber warning at 25% or below.
 
 ## Build and install
 

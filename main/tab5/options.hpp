@@ -1,32 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 
+#include "levels.hpp"
 #include "scene.hpp"
-#include "tab5_platform.hpp"
 
 class Tab5SettingElement : public Element {
 public:
     std::string getCursor(std::string text) override { return "<" + text + ">"; }
 };
 
-class Tab5BrightnessElement : public Tab5SettingElement {
+class Tab5LevelElement : public Tab5SettingElement {
 public:
-    std::string getLabel() override { return "Brightness"; }
-    std::string getCurrentOption() override { return std::to_string(tab5Brightness()) + "%"; }
+    explicit Tab5LevelElement(tab5tris::LevelSetting setting) : setting_(setting) {}
+    std::string getLabel() override { return setting_ == tab5tris::LevelSetting::Brightness ? "Brightness" : "Volume"; }
+    std::string getCurrentOption() override { return std::to_string(tab5tris::settingLevel(setting_)); }
     void action(int direction) override {
-        tab5SetBrightness(tab5Brightness() + direction * 5);
-        sfx(SFX_MENUMOVE);
+        if (tab5tris::adjustSettingLevel(setting_, direction))
+            sfx(SFX_MENUMOVE);
     }
-};
-
-class Tab5SpeakerElement : public Tab5SettingElement {
-public:
-    std::string getLabel() override { return "Volume"; }
-    std::string getCurrentOption() override { return std::to_string(tab5Volume()) + "%"; }
-    void action(int direction) override {
-        tab5SetVolume(tab5Volume() + direction * 10);
-        sfx(SFX_MENUMOVE);
-    }
+private:
+    tab5tris::LevelSetting setting_;
 };
 
 class Tab5FontElement : public Tab5SettingElement {
@@ -41,11 +34,11 @@ public:
     }
 };
 
-class Tab5GamepadStatus : public Element {
+class Tab5ControllerStatus : public Element {
 public:
-    explicit Tab5GamepadStatus(bool battery) : battery_(battery) {}
+    explicit Tab5ControllerStatus(bool battery) : battery_(battery) {}
 
-    std::string getLabel() override { return battery_ ? "Pad battery" : "USB pad rate"; }
+    std::string getLabel() override { return battery_ ? "Controller battery" : "Controller report rate"; }
     bool isSelectable() override { return false; }
 
     std::string getCurrentOption() override {
@@ -62,8 +55,9 @@ public:
     std::string name() override { return "Tab5"; }
 
     std::list<Element*> getElementList() override {
-        return {new Tab5BrightnessElement(), new Tab5SpeakerElement(), new Tab5FontElement(),
-                new Tab5GamepadStatus(false), new Tab5GamepadStatus(true)};
+        using tab5tris::LevelSetting;
+        return {new Tab5LevelElement(LevelSetting::Brightness), new Tab5LevelElement(LevelSetting::Volume),
+                new Tab5FontElement(), new Tab5ControllerStatus(false), new Tab5ControllerStatus(true)};
     }
 
     std::function<Scene*()> previousScene() override { return [] { return new SettingsScene(); }; }

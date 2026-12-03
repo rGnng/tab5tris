@@ -135,7 +135,7 @@ uint32_t scriptedKeys()
             adjustmentFrame = frame;
             return adjustment.key;
         }
-        if (test == "options") return selectOption(*menu, "Settings");
+        if (test == "options") return leavingOptions ? 0 : selectOption(*menu, "Settings");
         if (test == "quit") {
             if (quitConfirmedAt >= 0) return 0;
             const auto key = selectOption(*menu, "Quit");
@@ -156,7 +156,7 @@ uint32_t scriptedKeys()
         return KEY_B;
     }
     if (const auto* menu = dynamic_cast<SettingsScene*>(scene))
-        return leavingOptions ? 0 : selectOption(*menu, test == "options" ? "Tab5" : target);
+        return leavingOptions ? KEY_B : selectOption(*menu, test == "options" ? "Tab5" : target);
 
     if (dynamic_cast<PlayOptionScene*>(scene))
         return KEY_CONFIRM;
@@ -319,8 +319,19 @@ void checkFrame()
         return;
     }
     if (test == "options") {
-        if (leavingOptions && dynamic_cast<SettingsScene*>(scene)) {
-            expect(brightness == 65 && volume == 80 && !dotFont, "Tab5 controls applied");
+        if (const auto* options = dynamic_cast<Tab5OptionsScene*>(scene)) {
+            auto item = options->elementList.begin();
+            for (int i = 0; i < 3; ++i) ++item;
+            expect((*item)->getLabel() == "Controller report rate" && (*item)->getCurrentOption() == "125 Hz",
+                   "Settings labels the controller report rate");
+            ++item;
+            expect((*item)->getLabel() == "Controller battery" && (*item)->getCurrentOption() == "75%",
+                   "Settings labels and shows controller battery");
+        }
+        if (const auto* menu = dynamic_cast<MainMenuScene*>(scene); leavingOptions && menu) {
+            expect(brightness == 67 && volume == 78 && !dotFont, "Settings uses the main menu's level mapping");
+            expect(menu->optionLabel("Brightness") == "Brightness <6>" && menu->optionLabel("Volume") == "Volume <7>",
+                   "main menu reflects changes in Settings");
             expect(savedPreferences > 0, "settings requested persistence on exit");
             passed = true;
         }
@@ -371,8 +382,8 @@ void tab5SetDotFont(bool enabled) { dotFont = enabled; loadTiles(2, 1, tab5FontT
 void tab5SavePreferences() { ++savedPreferences; }
 int tab5DemoDelayFrames() { return test == "attract" ? 600 : 0; }
 int tab5DemoSoundLevel() { return 100; }
-int tab5GamepadRate() { return -1; }
-int tab5GamepadBattery() { return -1; }
+int tab5GamepadRate() { return test == "options" ? 125 : -1; }
+int tab5GamepadBattery() { return test == "options" ? 75 : -1; }
 void tab5RenderStart() {}
 
 float fps = 60;

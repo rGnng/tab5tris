@@ -521,7 +521,7 @@ entry = entry.replace("loadTiles(2, 1, font1tiles_bin, font1tiles_bin_size / 32)
 write("entry.cpp", entry)
 
 menu_screen = (upstream / "source/screenTitle.cpp").read_text()
-menu_screen = replace_once(menu_screen, "#include <list>\n", "#include <algorithm>\n#include <iterator>\n#include <list>\n")
+menu_screen = replace_once(menu_screen, "#include <list>\n", '#include "levels.hpp"\n#include <iterator>\n#include <list>\n')
 menu_screen = replace_once(menu_screen, "int titleFloat = 0;\nOBJ_ATTR* titleSprites[2];\n\n", "")
 a = menu_screen.index("#ifndef MULTIBOOT\n\nvoid showTitleSprites()")
 b = menu_screen.index("void fallingBlocks()", a)
@@ -533,17 +533,10 @@ menu_screen = menu_screen[:a] + """std::function<Scene*()> MainMenuScene::previo
 }
 
 """ + menu_screen[b:]
-menu_screen = replace_once(menu_screen, "bool MainMenuScene::control() {", """namespace {
-constexpr int maxMenuLevel = 9;
-
-int menuLevel(int percent) {
-    return (percent * maxMenuLevel + 50) / 100;
-}
-}
-
-void MainMenuScene::refreshLevels() {
-    brightnessLabel = "Brightness <" + std::to_string(menuLevel(tab5Brightness())) + ">";
-    volumeLabel = "Volume <" + std::to_string(menuLevel(tab5Volume())) + ">";
+menu_screen = replace_once(menu_screen, "bool MainMenuScene::control() {", """void MainMenuScene::refreshLevels() {
+    using tab5tris::LevelSetting;
+    brightnessLabel = "Brightness <" + std::to_string(tab5tris::settingLevel(LevelSetting::Brightness)) + ">";
+    volumeLabel = "Volume <" + std::to_string(tab5tris::settingLevel(LevelSetting::Volume)) + ">";
     refreshText = true;
 }
 
@@ -563,18 +556,11 @@ bool MainMenuScene::control() {
     if (brightness || option == "Volume") {
         const int direction = bool(key_hit(keys.right)) - bool(key_hit(keys.left));
         if (direction) {
-            const auto read = brightness ? tab5Brightness : tab5Volume;
-            const auto set = brightness ? tab5SetBrightness : tab5SetVolume;
-            const int percent = read();
-            const int level = std::clamp(menuLevel(percent) + direction, 0, maxMenuLevel);
-            const int adjusted = brightness && level == 0 ? 1 : (level * 100 + maxMenuLevel / 2) / maxMenuLevel;
-            if (adjusted != percent) {
-                set(adjusted);
-                if (read() != percent) {
-                    refreshLevels();
-                    saveLevelsIn = 30;
-                    sfx(SFX_MENUMOVE);
-                }
+            using tab5tris::LevelSetting;
+            if (tab5tris::adjustSettingLevel(brightness ? LevelSetting::Brightness : LevelSetting::Volume, direction)) {
+                refreshLevels();
+                saveLevelsIn = 30;
+                sfx(SFX_MENUMOVE);
             }
             return true;
         }
