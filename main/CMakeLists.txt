@@ -2,7 +2,8 @@
 include("${CMAKE_CURRENT_LIST_DIR}/tab5/sources.cmake")
 
 idf_component_register(
-    SRCS "main.cpp" "display.cpp" "usb_input.cpp" "keyboard_hid.cpp" "soft_dip.cpp" "battery.cpp" "board_power.cpp"
+    SRCS "main.cpp" "display.cpp" "usb_input.cpp" "usb_gamepad.cpp" "keyboard_hid.cpp" "gamepad_protocol.cpp"
+        "soft_dip.cpp" "battery.cpp" "board_power.cpp"
         "tab5/platform.cpp" "tab5/audio.cpp" "tab5/rgb565_blitters.c"
         ${tab5_game_sources}
     EMBED_FILES "${APOTRIS_GENERATED}/effects.pcm"

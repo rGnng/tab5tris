@@ -4,6 +4,7 @@
 #include <cstdio>
 #include "keyboard_hid.hpp"
 #include "gamepad_hid.hpp"
+#include "gamepad_protocol.hpp"
 #include "keys.hpp"
 using namespace tab5tris;
 int main()
@@ -66,5 +67,21 @@ int main()
     assert(parsed.decode(wire, sizeof(wire), id, held, battery) && held == Select);
     assert(!parsed.decode(wire, sizeof(wire) - 1, id, held, battery));
     assert(parseGamepad(descriptor, sizeof(descriptor) - 1).size == 0);
-    puts("Keyboard and gamepad reports, malformed input, hat neutral, and battery passed");
+    assert(gamepadProtocol(0x2dc8, 0x310b) == GamepadProtocol::XInput);
+    assert(gamepadProtocol(0x057e, 0x2009) == GamepadProtocol::Switch);
+    assert(gamepadProtocol(0x3434, 0x1260) == GamepadProtocol::Hid);
+    const uint8_t xinput[20]{0, 20, 0x19, 0x14};
+    assert(decodeGamepadPacket(GamepadProtocol::XInput, xinput, sizeof(xinput), held, battery));
+    assert(held == (Up | Right | Pause | RotateClockwise | Other) && battery == -1);
+    assert(!decodeGamepadPacket(GamepadProtocol::XInput, xinput, 19, held, battery));
+    const uint8_t switchFull[12]{0x30, 0, 0x60, 0x08, 0x01, 0x02, 0, 8, 128};
+    assert(decodeGamepadPacket(GamepadProtocol::Switch, switchFull, sizeof(switchFull), held, battery));
+    assert(held == (RotateClockwise | Select | Up) && battery == 75);
+    const uint8_t switchSimple[12]{0x3f, 0x02, 0x02, 7};
+    assert(decodeGamepadPacket(GamepadProtocol::Switch, switchSimple, sizeof(switchSimple), held, battery));
+    assert(held == (RotateClockwise | Pause | Up | Left) && battery == -1);
+    const uint8_t handshake[]{0x81, 0x02};
+    assert(!decodeGamepadPacket(GamepadProtocol::Switch, handshake, sizeof(handshake), held, battery));
+    assert(!decodeGamepadPacket(GamepadProtocol::Switch, switchFull, 7, held, battery));
+    puts("Keyboard, HID gamepad, XInput and Switch reports passed");
 }

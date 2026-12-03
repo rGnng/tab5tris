@@ -9,6 +9,7 @@
 #include "esp_log.h"
 #include "keyboard_hid.hpp"
 #include "gamepad_hid.hpp"
+#include "gamepad_protocol.hpp"
 #include "hcd.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -17,6 +18,7 @@
 #include "sdkconfig.h"
 #include "usb/hid_host.h"
 #include "usb/usb_host.h"
+#include "usb_gamepad.hpp"
 
 namespace tab5tris {
 namespace {
@@ -338,7 +340,13 @@ void worker(void*)
 
 void driverEvent(hid_host_device_handle_t handle, hid_host_driver_event_t event, void*)
 {
-    if (event == HID_HOST_DRIVER_EVENT_CONNECTED && xQueueSend(connectedInterfaces, &handle, 0) != pdTRUE) {
+    if (event != HID_HOST_DRIVER_EVENT_CONNECTED) return;
+    hid_host_dev_info_t info{};
+    // The receiver's XInput configuration exposes auxiliary HID interfaces.
+    // Leave those alone while the protocol client owns the gamepad interface.
+    if (hid_host_get_device_info(handle, &info) == ESP_OK &&
+        gamepadProtocol(info.VID, info.PID) != GamepadProtocol::Hid) return;
+    if (xQueueSend(connectedInterfaces, &handle, 0) != pdTRUE) {
         ESP_LOGW(tag, "HID interface queue full");
     }
 }
@@ -438,6 +446,8 @@ esp_err_t startUsbInput(bool fullLowSpeed)
         return ESP_ERR_NO_MEM;
     }
 
+    if (const auto gamepads = startProtocolGamepads(); gamepads != ESP_OK)
+        ESP_LOGW(tag, "Start USB controller protocols: %s", esp_err_to_name(gamepads));
     const auto power = setUsbAPower(true);
     if (power != ESP_OK) {
         return power;
@@ -451,7 +461,8 @@ GamepadReading readGamepad()
     const auto sample = reading;
     reading.keys.pressed = 0;
     portEXIT_CRITICAL(&readingLock);
-    return sample;
+    const auto protocol = readProtocolGamepad();
+    return sample.connected ? sample : protocol;
 }
 
 KeyboardReading takeKeyboard()
@@ -466,8 +477,9 @@ KeyboardReading takeKeyboard()
 UsbInputPresence usbInputPresence()
 {
     portENTER_CRITICAL(&readingLock);
-    const UsbInputPresence presence{keyboard.connected, reading.connected};
+    UsbInputPresence presence{keyboard.connected, reading.connected};
     portEXIT_CRITICAL(&readingLock);
+    presence.gamepad = presence.gamepad || protocolGamepadConnected();
     return presence;
 }
 

@@ -21,7 +21,7 @@ else()
     target_link_options(game_tests PRIVATE -Wl,--gc-sections)
 endif()
 
-add_executable(hid_tests hid.cpp "${firmware}/keyboard_hid.cpp")
+add_executable(hid_tests hid.cpp "${firmware}/keyboard_hid.cpp" "${firmware}/gamepad_protocol.cpp")
 target_include_directories(hid_tests PRIVATE "${firmware}")
 target_compile_features(hid_tests PRIVATE cxx_std_17)
 add_test(NAME hid_reports COMMAND hid_tests)
