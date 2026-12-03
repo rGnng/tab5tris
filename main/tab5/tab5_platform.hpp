@@ -37,7 +37,6 @@ int tab5DemoDelayFrames();
 int tab5DemoSoundLevel();
 bool tab5SkipHighScoreName();
 int apotrisMain();
-void tab5StartAudio();
 extern int rowStart;
 extern int rowEnd;
 

@@ -3,6 +3,7 @@
 
 #include "bsp/touch.h"
 #include "display.hpp"
+#include "tab5_audio.hpp"
 #include "usb_input.hpp"
 
 namespace tab5tris {
@@ -54,10 +55,11 @@ private:
 };
 
 SoftDipSettings loadSoftDip();
-void drawSoftDipButton(Canvas& canvas);
+void drawSoftDipButton(Canvas& canvas, bool pressed = false);
 bool wantsSoftDip(const BootInput& input);
-void drawContinueButton(Canvas& canvas);
+void drawContinueButton(Canvas& canvas, bool pressed = false);
 bool wantsContinue(const BootInput& input);
+esp_err_t presentBootPress(Display& display, BootCue cue);
 esp_err_t openSoftDip(Display& display, BootControls& controls, SoftDipSettings& settings);
 
 }

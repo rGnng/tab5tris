@@ -1,5 +1,6 @@
 """Generate the Tab5 build inputs from the pinned Apotris source."""
 import array
+import math
 import re
 from textwrap import indent
 import wave
@@ -851,6 +852,7 @@ paths = re.findall(r'"(assets/[^"]+\.wav)"', audio)
 assert len(paths) == 43
 package = bytearray()
 ranges = []
+sample_rate = 22050
 for name in paths:
     with wave.open(str(upstream / name)) as source:
         rate, channels = source.getframerate(), source.getnchannels()
@@ -860,14 +862,28 @@ for name in paths:
         if sys.byteorder != "little":
             pcm.byteswap()
     mono = [sum(pcm[i:i+channels]) // channels for i in range(0, len(pcm), channels)]
-    track = array.array("h", (mono[i * rate // 22050] for i in range(len(mono) * 22050 // rate)))
+    track = array.array("h", (mono[i * rate // sample_rate] for i in range(len(mono) * sample_rate // rate)))
     if sys.byteorder != "little":
         track.byteswap()
     ranges.append(f"    {{{len(package) // 2}, {len(track)}}},")
     package.extend(track.tobytes())
+
+# Use MPD Tab5's short click, confirm and back cues for startup controls.
+boot_ranges = []
+for frequency, duration_ms in ((1200, 22), (880, 45), (880, 65)):
+    count = sample_rate * duration_ms // 1000
+    fade = count // 8
+    tone = array.array("h", (round(5900 * math.sin(math.tau * frequency * i / sample_rate) *
+                                   min(i, fade, count - 1 - i) / fade) for i in range(count)))
+    if sys.byteorder != "little":
+        tone.byteswap()
+    boot_ranges.append(f"    {{{len(package) // 2}, {count}}},")
+    package.extend(tone.tobytes())
 write("effects.pcm", package)
 write("effects.hpp", "#pragma once\nstruct EffectRange { unsigned offset, samples; };\n"
-      + "constexpr EffectRange effectRanges[] = {\n" + "\n".join(ranges) + "\n};\n")
+      + f"constexpr unsigned effectSampleRate = {sample_rate};\n"
+      + "constexpr EffectRange effectRanges[] = {\n" + "\n".join(ranges) + "\n};\n"
+      + "constexpr EffectRange bootCueRanges[] = {\n" + "\n".join(boot_ranges) + "\n};\n")
 
 audio_menu = (upstream / "include/sceneAudio.hpp").read_text()
 write("sceneAudio.hpp", replace_once(

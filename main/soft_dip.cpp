@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "soft_dip.hpp"
+#include "setting_levels.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -30,14 +31,15 @@ struct Button {
         return input.x >= x && input.x < x + width && input.y >= y && input.y < y + height;
     }
 
-    void draw(Canvas& canvas, std::string_view label, bool focused = false, bool outlined = false) const
+    void draw(Canvas& canvas, std::string_view label, bool focused = false, bool outlined = false,
+              bool pressed = false) const
     {
-        canvas.rect(x, y, width, height, outlined ? muted : panel);
-        if (outlined) canvas.rect(x + 2, y + 2, width - 4, height - 4, black);
-        if (focused) canvas.rect(x, y + height - 3, width, 3, gold);
+        canvas.rect(x, y, width, height, pressed ? gold : outlined ? muted : panel);
+        if (!pressed && outlined) canvas.rect(x + 2, y + 2, width - 4, height - 4, black);
+        if (!pressed && focused) canvas.rect(x, y + height - 3, width, 3, gold);
         const int textWidth = static_cast<int>(label.size()) * 18;
-        canvas.text(x + (width - textWidth) / 2, y + (height - 21) / 2, 3,
-                    focused ? gold : paper, label);
+        canvas.text(x + (width - textWidth) / 2, y + (height - 21) / 2 + (pressed ? 2 : 0), 3,
+                    pressed ? black : focused ? gold : paper, label);
     }
 };
 
@@ -57,9 +59,20 @@ Button minusButton(int row) { return {620, rowTop(row), 90, 46}; }
 Button valueButton(int row) { return {728, rowTop(row), 334, 46}; }
 Button plusButton(int row) { return {1080, rowTop(row), 90, 46}; }
 
+struct ButtonPress {
+    int row = -1;
+    int direction = 0;
+
+    bool matches(int buttonRow, int buttonDirection = 0) const
+    {
+        return row == buttonRow && direction == buttonDirection;
+    }
+};
+
 uint32_t encode(const SoftDipSettings& settings)
 {
-    return uint32_t(settings.demoDelaySeconds) | (uint32_t(settings.demoSoundLevel) << 10) |
+    // Store the volume as 0–100 so the packed NVS record stays compatible.
+    return uint32_t(settings.demoDelaySeconds) | (uint32_t(percentForLevel(settings.demoSoundLevel)) << 10) |
            (uint32_t(settings.rotateDisplay) << 17) | (uint32_t(settings.usbCompatibility) << 18) |
            (uint32_t(settings.showFps) << 19) | (uint32_t(settings.autoAdvance) << 20) |
            (uint32_t(!settings.chargeEnabled) << 21) | (uint32_t(settings.skipHighScoreName) << 22);
@@ -76,17 +89,17 @@ esp_err_t saveSoftDip(uint32_t packed)
     return result;
 }
 
-void drawMenu(Display& display, const SoftDipSettings& settings, int focus, bool saveFailed)
+void drawMenu(Display& display, const SoftDipSettings& settings, int focus, bool saveFailed, ButtonPress pressed)
 {
     display.clear(0);
     auto& canvas = display.canvas();
     canvas.text(74, 59, 4, gold, "SOFT DIP");
     canvas.rect(74, 106, 1132, 2, muted);
-    char seconds[16], volume[16];
+    char seconds[16], level[16];
     std::snprintf(seconds, sizeof(seconds), "%d SEC", settings.demoDelaySeconds);
-    std::snprintf(volume, sizeof(volume), "%d%%", settings.demoSoundLevel);
+    std::snprintf(level, sizeof(level), "%d", settings.demoSoundLevel);
     const std::string_view values[]{
-        settings.demoDelaySeconds ? seconds : "OFF", settings.demoSoundLevel ? volume : "OFF",
+        settings.demoDelaySeconds ? seconds : "OFF", level,
         settings.rotateDisplay ? "180 DEG" : "0 DEG",
         settings.usbCompatibility ? "COMPATIBILITY" : "HIGH SPEED",
         settings.showFps ? "ON" : "OFF", settings.autoAdvance ? "ON" : "OFF",
@@ -95,15 +108,15 @@ void drawMenu(Display& display, const SoftDipSettings& settings, int focus, bool
     static_assert(std::size(values) == std::size(labels));
     for (int row = DemoDelay; row < Test; ++row) {
         canvas.text(74, rowTop(row) + 12, 3, focus == row ? gold : paper, labels[row]);
-        valueButton(row).draw(canvas, values[row], focus == row);
+        valueButton(row).draw(canvas, values[row], focus == row, false, pressed.matches(row));
         if (row <= DemoSound) {
-            minusButton(row).draw(canvas, "-");
-            plusButton(row).draw(canvas, "+");
+            minusButton(row).draw(canvas, "-", false, false, pressed.matches(row, -1));
+            plusButton(row).draw(canvas, "+", false, false, pressed.matches(row, 1));
         }
     }
-    testButton.draw(canvas, "BUTTON TEST", focus == Test);
-    saveButton.draw(canvas, "SAVE AND CONTINUE", focus == Save);
-    cancelButton.draw(canvas, "CANCEL", focus == Cancel);
+    testButton.draw(canvas, "BUTTON TEST", focus == Test, false, pressed.matches(Test));
+    saveButton.draw(canvas, "SAVE AND CONTINUE", focus == Save, false, pressed.matches(Save));
+    cancelButton.draw(canvas, "CANCEL", focus == Cancel, false, pressed.matches(Cancel));
     if (saveFailed) canvas.text(350, 573, 2, warning, "COULD NOT SAVE");
     canvas.text(74, 650, 2, muted, "ARROWS / D-PAD TO ADJUST   ENTER / A TO SELECT");
 }
@@ -135,7 +148,7 @@ void drawTestKeys(Canvas& canvas, int top, uint16_t held, const TestKey (&keys)[
 {
     for (size_t i = 0; i < Count; ++i) {
         const Button key{74 + 142 * int(i % 8), top + 55 * int(i / 8), 130, 45};
-        key.draw(canvas, keys[i].label, (keys[i].mask & held) != 0);
+        key.draw(canvas, keys[i].label, false, false, (keys[i].mask & held) != 0);
     }
 }
 
@@ -148,14 +161,15 @@ esp_err_t buttonTest(Display& display, BootControls& controls)
     for (;;) {
         const auto now = esp_timer_get_time();
         const auto input = controls.poll(now);
-        if (back.tapped(input)) return ESP_OK;
         const auto exitKeys = (input.keyboard.keys.held | input.gamepad.keys.held) & Pause;
         if (!exitKeys) holdStart = 0;
         else if (holdStart == 0) holdStart = now;
-        else if (now - holdStart >= 1'000'000) return ESP_OK;
+        const bool goingBack = back.tapped(input) || (holdStart && now - holdStart >= 1'000'000);
+        if (!goingBack && (input.keyboard.keys.pressed || input.gamepad.keys.pressed))
+            playBootCue(BootCue::Click);
         const auto keyboard = uint16_t(input.keyboard.keys.held | input.keyboard.keys.pressed);
         const auto pad = uint16_t(input.gamepad.keys.held | input.gamepad.keys.pressed);
-        if (first || oldKeyboard != keyboard || oldPad != pad ||
+        if (first || goingBack || oldKeyboard != keyboard || oldPad != pad ||
             hadKeyboard != input.keyboard.connected || hadPad != input.gamepad.connected) {
             first = false;
             oldKeyboard = keyboard;
@@ -170,8 +184,9 @@ esp_err_t buttonTest(Display& display, BootControls& controls)
             drawTestKeys(canvas, 173, keyboard, keyboardTestKeys);
             canvas.text(74, 321, 3, paper, hadPad ? "GAMEPAD" : "GAMEPAD / DISCONNECTED");
             drawTestKeys(canvas, 357, pad, gamepadTestKeys);
-            back.draw(canvas, "BACK", true);
+            back.draw(canvas, "BACK", true, false, goingBack);
             canvas.text(318, 611, 2, muted, "HOLD ESC / START TO GO BACK");
+            if (goingBack) return presentBootPress(display, BootCue::Back);
             const auto result = display.present();
             if (result != ESP_OK) return result;
         }
@@ -235,7 +250,7 @@ SoftDipSettings loadSoftDip()
     const int volume = (packed >> 10) & 127;
     if (err == ESP_OK && !(packed >> 23) && seconds <= SoftDipSettings::maxDelaySeconds && volume <= 100) {
         settings.demoDelaySeconds = seconds;
-        settings.demoSoundLevel = volume;
+        settings.demoSoundLevel = levelForPercent(volume);
         settings.rotateDisplay = packed & (1u << 17);
         settings.usbCompatibility = packed & (1u << 18);
         settings.showFps = packed & (1u << 19);
@@ -247,9 +262,17 @@ SoftDipSettings loadSoftDip()
     return settings;
 }
 
-void drawSoftDipButton(Canvas& canvas)
+esp_err_t presentBootPress(Display& display, BootCue cue)
 {
-    softDipButton.draw(canvas, "SOFT DIP", true, true);
+    playBootCue(cue);
+    const auto result = display.present();
+    if (result == ESP_OK) vTaskDelay(pdMS_TO_TICKS(60));
+    return result;
+}
+
+void drawSoftDipButton(Canvas& canvas, bool pressed)
+{
+    softDipButton.draw(canvas, "SOFT DIP", true, true, pressed);
     canvas.text(342, 615, 2, muted, "X / SELECT / TOUCH");
 }
 
@@ -259,9 +282,9 @@ bool wantsSoftDip(const BootInput& input)
            softDipButton.tapped(input);
 }
 
-void drawContinueButton(Canvas& canvas)
+void drawContinueButton(Canvas& canvas, bool pressed)
 {
-    continueButton.draw(canvas, "CONTINUE", false, true);
+    continueButton.draw(canvas, "CONTINUE", false, true, pressed);
 }
 
 bool wantsContinue(const BootInput& input)
@@ -274,41 +297,56 @@ esp_err_t openSoftDip(Display& display, BootControls& controls, SoftDipSettings&
 {
     SoftDipSettings draft = settings;
     int lastDelay = settings.demoDelaySeconds ? settings.demoDelaySeconds : SoftDipSettings::defaultDelaySeconds;
-    int lastVolume = settings.demoSoundLevel ? settings.demoSoundLevel : 100;
+    int lastVolume = settings.demoSoundLevel ? settings.demoSoundLevel : maximumSettingLevel;
     int focus = DemoDelay;
     bool saveFailed = false;
     bool redraw = true;
     int heldDirection = 0;
     int64_t repeatAt = 0;
+    ButtonPress buttonPress;
+    int64_t pressedUntil = 0;
+    const auto showAction = [&](Setting action, BootCue cue) {
+        drawMenu(display, draft, action, saveFailed, {action});
+        return presentBootPress(display, cue);
+    };
     ESP_LOGI(tag, "Soft DIP opened");
     for (;;) {
+        const auto now = esp_timer_get_time();
+        if (buttonPress.row >= 0 && now >= pressedUntil) {
+            buttonPress = {};
+            redraw = true;
+        }
         if (redraw) {
-            drawMenu(display, draft, focus, saveFailed);
+            drawMenu(display, draft, focus, saveFailed, buttonPress);
             const auto result = display.present();
             if (result != ESP_OK) return result;
             redraw = false;
         }
 
-        const auto now = esp_timer_get_time();
         const auto input = controls.poll(now);
         const unsigned pressed = input.keyboard.keys.pressed | input.gamepad.keys.pressed;
         const unsigned held = input.keyboard.keys.held | input.gamepad.keys.held;
         const int oldFocus = focus;
         const uint32_t oldDraft = encode(draft);
         if (input.cancel() || cancelButton.tapped(input) || (focus == Cancel && input.confirm()))
-            return ESP_OK;
+            return showAction(Cancel, BootCue::Back);
         if (testButton.tapped(input) || (focus == Test && input.confirm())) {
-            const auto result = buttonTest(display, controls);
+            auto result = showAction(Test, BootCue::Confirm);
+            if (result != ESP_OK) return result;
+            result = buttonTest(display, controls);
             if (result != ESP_OK) return result;
             focus = Test;
             redraw = true;
             continue;
         }
         if (saveButton.tapped(input) || (focus == Save && input.confirm())) {
+            const auto shown = showAction(Save, BootCue::Confirm);
+            if (shown != ESP_OK) return shown;
             const auto result = oldDraft == encode(settings) ? ESP_OK : saveSoftDip(oldDraft);
             if (result == ESP_OK) {
                 settings = draft;
-                ESP_LOGI(tag, "Saved demo %d s, demo volume %d%%, rotation %d, USB %s, FPS %s, auto skip %s, charging %s, skip high score name %s",
+                ESP_LOGI(tag, "Saved demo %d s, demo sound level %d, rotation %d, USB %s, FPS %s, "
+                         "auto skip %s, charging %s, skip high score name %s",
                          settings.demoDelaySeconds, settings.demoSoundLevel, settings.rotateDisplay ? 180 : 0,
                          settings.usbCompatibility ? "compatibility" : "high speed",
                          settings.showFps ? "on" : "off", settings.autoAdvance ? "on" : "off",
@@ -338,7 +376,7 @@ esp_err_t openSoftDip(Display& display, BootControls& controls, SoftDipSettings&
         const bool toggle = input.confirm() || (focus < Test && valueButton(focus).tapped(input));
         switch (focus) {
         case DemoDelay: adjustNumber(draft.demoDelaySeconds, lastDelay, step, SoftDipSettings::maxDelaySeconds, toggle); break;
-        case DemoSound: adjustNumber(draft.demoSoundLevel, lastVolume, step, 100, toggle); break;
+        case DemoSound: adjustNumber(draft.demoSoundLevel, lastVolume, step, maximumSettingLevel, toggle); break;
         case Rotation: if (step || toggle) draft.rotateDisplay = !draft.rotateDisplay; break;
         case UsbMode: if (step || toggle) draft.usbCompatibility = !draft.usbCompatibility; break;
         case Fps: if (step || toggle) draft.showFps = !draft.showFps; break;
@@ -348,6 +386,14 @@ esp_err_t openSoftDip(Display& display, BootControls& controls, SoftDipSettings&
         case Test: if (step > 0) focus = Save; break;
         case Save: if (step) focus += step; break;
         case Cancel: if (step < 0) focus = Save; break;
+        }
+        if (focus < Test && (step || toggle)) {
+            buttonPress = {focus, focus <= DemoSound && !toggle ? (step > 0 ? 1 : -1) : 0};
+            pressedUntil = now + 100'000;
+            playBootCue(toggle ? BootCue::Confirm : BootCue::Click);
+            redraw = true;
+        } else if (focus != oldFocus) {
+            playBootCue(BootCue::Click);
         }
         redraw = redraw || focus != oldFocus || encode(draft) != oldDraft;
         if (!redraw) vTaskDelay(pdMS_TO_TICKS(10));

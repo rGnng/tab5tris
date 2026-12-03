@@ -2,6 +2,8 @@
 #include "platform.hpp"
 #include "def.h"
 #include "effects.hpp"
+#include "setting_levels.hpp"
+#include "tab5_audio.hpp"
 
 #include <algorithm>
 #include <array>
@@ -19,7 +21,7 @@ extern const uint8_t pcm[] asm("_binary_effects_pcm_start");
 
 namespace {
 struct Sound {
-    int effect;
+    EffectRange range;
     int volume;
     uint32_t step;
 };
@@ -35,7 +37,6 @@ struct Voice {
 };
 
 QueueHandle_t queue;
-constexpr unsigned sampleRate = 22050;
 constexpr uint32_t headphoneDetect = IO_EXPANDER_PIN_NUM_7;
 constexpr int64_t pollIntervalUs = 10000;
 constexpr int64_t speakerDelayUs = 100000;
@@ -108,7 +109,7 @@ void mixer(void*)
 {
     auto speaker = bsp_audio_codec_speaker_init();
     esp_codec_dev_sample_info_t format{};
-    format.sample_rate = sampleRate;
+    format.sample_rate = effectSampleRate;
     format.channel = 2;
     format.bits_per_sample = 16;
     if (!speaker || esp_codec_dev_open(speaker, &format) != ESP_CODEC_DEV_OK) {
@@ -133,7 +134,7 @@ void mixer(void*)
             do {
                 auto voice = std::find_if(voices.begin(), voices.end(), [](const Voice& v) { return !v.running(); });
                 if (voice == voices.end()) voice = voices.begin();
-                const auto range = effectRanges[sound.effect];
+                const auto range = sound.range;
                 *voice = {reinterpret_cast<const int16_t*>(pcm) + range.offset,
                           range.samples, 0, sound.step, sound.volume};
             } while (xQueueReceive(queue, &sound, 0) == pdTRUE);
@@ -156,7 +157,7 @@ void mixer(void*)
 }
 }
 
-void tab5StartAudio()
+void tab5tris::startAudio()
 {
     queue = xQueueCreate(12, sizeof(Sound));
     if (queue && xTaskCreatePinnedToCore(mixer, "apotris_sfx", 4096, nullptr, 6, nullptr, 0) != pdPASS) {
@@ -165,12 +166,20 @@ void tab5StartAudio()
     }
 }
 
+void tab5tris::playBootCue(BootCue cue)
+{
+    if (!queue || tab5Volume() == 0) return;
+    const Sound sound{bootCueRanges[static_cast<unsigned>(cue)], 1000, 65536};
+    xQueueSend(queue, &sound, 0);
+}
+
 void sfxRate(int effect, float speed)
 {
     if (!queue || !savefile || effect < 0 || effect >= static_cast<int>(std::size(effectRanges))) return;
-    const int volume = std::min<int>(savefile->settings.sfxVolume, 10) * (demo ? tab5DemoSoundLevel() : 100);
+    const int volume = std::min<int>(savefile->settings.sfxVolume, 10) *
+                       (demo ? tab5tris::percentForLevel(tab5DemoSoundLevel()) : 100);
     if (volume <= 0) return;
-    const Sound sound{effect, volume, static_cast<uint32_t>(std::clamp(speed, 0.1f, 4.0f) * 65536)};
+    const Sound sound{effectRanges[effect], volume, static_cast<uint32_t>(std::clamp(speed, 0.1f, 4.0f) * 65536)};
     xQueueSend(queue, &sound, 0);
 }
 

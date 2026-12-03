@@ -285,22 +285,6 @@ uint32_t packPreferences()
            (static_cast<uint32_t>(dotFont) << 16);
 }
 
-void loadPreferences()
-{
-    savedPreferences = packPreferences();
-    if (nvs_flash_init() != ESP_OK) return;
-    nvs_handle_t prefs;
-    if (nvs_open(preferencesNamespace, NVS_READONLY, &prefs) != ESP_OK) return;
-    uint32_t packed;
-    if (nvs_get_u32(prefs, "settings", &packed) == ESP_OK) {
-        brightness = std::clamp(static_cast<int>(packed & 255), 1, 100);
-        speakerVolume.store(std::min(static_cast<int>((packed >> 8) & 255), 100), std::memory_order_relaxed);
-        dotFont = (packed >> 16) & 1;
-        savedPreferences = packed;
-    }
-    nvs_close(prefs);
-}
-
 constexpr char savePath[] = BSP_SD_MOUNT_POINT "/Apotris.sav";
 constexpr char temporarySave[] = BSP_SD_MOUNT_POINT "/Apotris.tmp";
 constexpr char backupSave[] = BSP_SD_MOUNT_POINT "/Apotris.bak";
@@ -341,12 +325,27 @@ std::map<int, std::string> keyToString{
 };
 
 namespace tab5tris {
+void loadApotrisPreferences()
+{
+    savedPreferences = packPreferences();
+    if (nvs_flash_init() != ESP_OK) return;
+    nvs_handle_t prefs;
+    if (nvs_open(preferencesNamespace, NVS_READONLY, &prefs) != ESP_OK) return;
+    uint32_t packed;
+    if (nvs_get_u32(prefs, "settings", &packed) == ESP_OK) {
+        brightness = std::clamp(static_cast<int>(packed & 255), 1, 100);
+        speakerVolume.store(std::min(static_cast<int>((packed >> 8) & 255), 100), std::memory_order_relaxed);
+        dotFont = (packed >> 16) & 1;
+        savedPreferences = packed;
+    }
+    nvs_close(prefs);
+}
+
 esp_err_t runApotris(Display& panel, const SoftDipSettings& settings)
 {
     display = &panel;
     flipLandscape = settings.rotateDisplay;
     softDip = settings;
-    loadPreferences();
     tab5SetBrightness(brightness);
     storage = bsp_sdcard_mount() == ESP_OK;
     esp_timer_create_args_t clock{};
@@ -373,7 +372,7 @@ esp_err_t runApotris(Display& panel, const SoftDipSettings& settings)
     if (xTaskCreatePinnedToCore(displayWorker, "apotris_video", 4096, nullptr, 5, &displayTask, 0) != pdPASS)
         return ESP_ERR_NO_MEM;
     ESP_LOGI("apotris", "Starting Apotris %s", APOTRIS_VERSION);
-    ESP_LOGI("apotris", "Demo delay %d s, demo sound %d%%, rotation %d, FPS overlay %s",
+    ESP_LOGI("apotris", "Demo delay %d s, demo sound level %d, rotation %d, FPS overlay %s",
              softDip.demoDelaySeconds, softDip.demoSoundLevel, displayRotation,
              softDip.showFps ? "on" : "off");
     down = nativeKeys(takeKeyboard().keys.held | readGamepad().keys.held);
@@ -869,7 +868,7 @@ void tab5SavePreferences()
     else ESP_LOGW("apotris", "Couldn't save Tab5 settings: %s", esp_err_to_name(err));
 }
 
-void windowInit() { tab5StartAudio(); }
+void windowInit() {}
 bool closed() { return running; }
 void quit() { running = false; }
 void refreshWindowSize() {}

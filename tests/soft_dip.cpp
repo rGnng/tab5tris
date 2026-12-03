@@ -4,6 +4,7 @@
 #include <cassert>
 #include <cstdio>
 #include <deque>
+#include <string>
 
 using namespace tab5tris;
 struct Event { Keys keyboard{}, gamepad{}; int x=-1, y=-1; };
@@ -13,16 +14,32 @@ StubTouch touch{};
 uint32_t stored;
 int commits;
 bool testerRendered;
+std::string demoSoundText;
+int clicks, confirms, backs;
+bool pressedSoftDip, pressedContinue, pressedAdjustment;
 int64_t clockUs;
 
 int tab5tris::displayRotation = defaultDisplayRotation;
-void Canvas::rect(int, int, int, int, Pixel) {}
+void Canvas::rect(int x, int y, int, int height, Pixel color) {
+    if (height < 45 || color != rgb(251, 204, 104)) return;
+    if (x == 74 && y == 590) pressedSoftDip = true;
+    if (x == 582 && y == 590) pressedContinue = true;
+    if ((x == 620 || x == 1080) && y == 177) pressedAdjustment = true;
+}
 void Display::clear(Pixel) {}
 esp_err_t Display::present() { return ESP_OK; }
 void vTaskDelay(int) {}
+void tab5tris::playBootCue(BootCue cue) {
+    switch (cue) {
+    case BootCue::Click: ++clicks; break;
+    case BootCue::Confirm: ++confirms; break;
+    case BootCue::Back: ++backs; break;
+    }
+}
 
-void Canvas::text(int,int,int,Pixel,std::string_view label) {
+void Canvas::text(int x, int y, int, Pixel, std::string_view label) {
     if (label == "GAMEPAD / DISCONNECTED" || label == "GAMEPAD") testerRendered = true;
+    if (x >= 728 && x < 1062 && y == 189) demoSoundText = label;
 }
 GamepadReading tab5tris::readGamepad() {
     assert(!events.empty());
@@ -63,6 +80,9 @@ int main() {
     auto settings = loadSoftDip();
     assert(settings.demoDelaySeconds == 10 && settings.autoAdvance && settings.rotateDisplay && settings.chargeEnabled);
     assert(!settings.skipHighScoreName && settings.demoSoundLevel == 0);
+    drawSoftDipButton(display.canvas(), true);
+    drawContinueButton(display.canvas(), true);
+    assert(pressedSoftDip && pressedContinue && presentBootPress(display, BootCue::Confirm) == ESP_OK);
     press(RotateClockwise);
     auto input=controls.poll(esp_timer_get_time());
     assert(wantsSoftDip(input) && !wantsContinue(input));
@@ -101,6 +121,7 @@ int main() {
     assert(openSoftDip(display, controls, settings)==ESP_OK);
     assert(events.empty() && testerRendered && commits==1);
     assert(settings.demoDelaySeconds==0 && settings.demoSoundLevel==1);
+    assert(((stored >> 10) & 127) == 11);
     assert(!settings.rotateDisplay && !settings.usbCompatibility && settings.showFps && !settings.autoAdvance);
     assert(!settings.chargeEnabled && settings.skipHighScoreName);
     const auto saved=loadSoftDip();
@@ -109,10 +130,10 @@ int main() {
     assert(!saved.chargeEnabled && saved.skipHighScoreName);
     // Older records have neither the charging opt-out nor the anonymous score bit.
     const auto newRecord = stored;
-    stored &= ~((1u << 21) | (1u << 22));
+    stored = (stored & ~((1u << 21) | (1u << 22) | (127u << 10))) | (20u << 10);
     const auto legacy = loadSoftDip();
     assert(legacy.chargeEnabled && !legacy.skipHighScoreName && legacy.demoDelaySeconds == 0 && legacy.showFps);
-    assert(legacy.demoSoundLevel == 1);
+    assert(legacy.demoSoundLevel == 2);
     stored = newRecord;
 
     displayRotation=0;
@@ -132,5 +153,19 @@ int main() {
     assert(openSoftDip(display, controls, settings)==ESP_OK);
     assert(settings.chargeEnabled && loadSoftDip().chargeEnabled && commits==2);
     assert(!settings.skipHighScoreName && !loadSoftDip().skipHighScoreName);
+
+    press(Down);
+    for (int step = 0; step < 10; ++step) press(Right);
+    tap(820, 580);
+    assert(openSoftDip(display, controls, settings) == ESP_OK);
+    assert(demoSoundText == "9" && settings.demoSoundLevel == 9 && loadSoftDip().demoSoundLevel == 9);
+    assert(((stored >> 10) & 127) == 100);
+
+    press(Down);
+    for (int step = 0; step < 10; ++step) press(Left);
+    tap(820, 580);
+    assert(openSoftDip(display, controls, settings) == ESP_OK);
+    assert(demoSoundText == "0" && settings.demoSoundLevel == 0 && loadSoftDip().demoSoundLevel == 0);
+    assert(pressedAdjustment && clicks > 0 && confirms > 0 && backs > 0);
     puts("Soft DIP input, touch at both rotations, save/reload, Button Test, and cancel passed");
 }

@@ -3,17 +3,12 @@
 
 #include <algorithm>
 
+#include "../setting_levels.hpp"
 #include "tab5_platform.hpp"
 
 namespace tab5tris {
 
 enum class LevelSetting { Brightness, Volume };
-constexpr int maximumSettingLevel = 9;
-
-constexpr int levelForPercent(int percent)
-{
-    return (percent * maximumSettingLevel + 50) / 100;
-}
 
 inline int settingLevel(LevelSetting setting)
 {
@@ -27,8 +22,7 @@ inline bool adjustSettingLevel(LevelSetting setting, int direction)
     const auto set = brightness ? tab5SetBrightness : tab5SetVolume;
     const int before = read();
     const int level = std::clamp(levelForPercent(before) + direction, 0, maximumSettingLevel);
-    const int percent = brightness && level == 0 ? 1 :
-        (level * 100 + maximumSettingLevel / 2) / maximumSettingLevel;
+    const int percent = brightness && level == 0 ? 1 : percentForLevel(level);
     if (percent == before) return false;
     set(percent);
     return read() != before;

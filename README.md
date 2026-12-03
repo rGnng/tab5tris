@@ -52,8 +52,10 @@ The power-on self-test displays DSI refresh, frame pacing, and USB status before
 
 Tap **Soft DIP**, press **X** on the keyboard, or press **Select** on the gamepad to open the startup settings. Use the arrow keys or D-pad to navigate and Enter or the gamepad's confirm button to select. **Save and Continue** saves the settings on the Tab5.
 
+Self-test and Soft DIP controls show a pressed state and use short click, confirm, and back tones at the Tab5 volume setting. [MPD Tab5 feedback cues](https://github.com/rGnng/mpdtab5/blob/cb70a7d1bbf4959a3517ad19098a34c19047c6bb/firmware/main/feedback.c)
+
 - **Demo Mode** controls how long the main menu can sit idle before attract mode starts. The default is 10 seconds. Turn it off to keep the menu active.
-- **Demo Sound** scales attract-mode sound effects from Off to 100% of the current game sound level. The default is Off.
+- **Demo Sound** sets the attract-mode sound level from 0 to 9. Level 0 mutes the demo and is the default.
 - **Screen Rotation** selects 0° or 180°. The default of 180° places the ¼-inch mounting thread at the bottom.
 - **USB Mode** selects full/low-speed compatibility or high speed on the next boot.
 - **FPS Display** toggles the overlay with presented game FPS and panel refresh.

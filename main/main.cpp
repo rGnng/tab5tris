@@ -11,9 +11,13 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "soft_dip.hpp"
+#include "tab5_audio.hpp"
 #include "usb_input.hpp"
 
-namespace tab5tris { esp_err_t runApotris(Display& display, const SoftDipSettings& settings); }
+namespace tab5tris {
+void loadApotrisPreferences();
+esp_err_t runApotris(Display& display, const SoftDipSettings& settings);
+}
 
 namespace tab5tris {
 namespace {
@@ -131,11 +135,14 @@ esp_err_t powerOnSelfTest(Display& display, SoftDipSettings& settings)
         const int64_t now = esp_timer_get_time();
         const auto stats = display.scanout();
         const auto input = controls.poll(now);
-        openSettings = openSettings || wantsSoftDip(input);
+        if (!openSettings && wantsSoftDip(input)) {
+            openSettings = true;
+            playBootCue(BootCue::Confirm);
+        }
         const bool complete = now - post.start >= postUs;
         drawPost(display, post, stats, now, input.gamepad, post.swaps == 0, complete,
                  complete && !settings.autoAdvance && !openSettings, openSettings);
-        if (post.swaps < 2) drawSoftDipButton(display.canvas());
+        if (post.swaps < 2 || openSettings) drawSoftDipButton(display.canvas(), openSettings);
         result = display.present();
         if (result != ESP_OK) {
             return result;
@@ -154,8 +161,14 @@ esp_err_t powerOnSelfTest(Display& display, SoftDipSettings& settings)
     if (!openSettings && !settings.autoAdvance) {
         for (;;) {
             const auto input = controls.poll(esp_timer_get_time());
-            if (wantsSoftDip(input)) { openSettings = true; break; }
-            if (wantsContinue(input)) break;
+            openSettings = wantsSoftDip(input);
+            if (openSettings || wantsContinue(input)) {
+                if (openSettings) drawSoftDipButton(display.canvas(), true);
+                else drawContinueButton(display.canvas(), true);
+                result = presentBootPress(display, BootCue::Confirm);
+                if (result != ESP_OK) return result;
+                break;
+            }
             vTaskDelay(pdMS_TO_TICKS(10));
         }
     }
@@ -165,6 +178,7 @@ esp_err_t powerOnSelfTest(Display& display, SoftDipSettings& settings)
 esp_err_t run()
 {
     auto settings = loadSoftDip();
+    loadApotrisPreferences();
     displayRotation = settings.rotateDisplay ? 180 : 0;
     ESP_LOGI(tag, "Tab5tris %s / native Apotris / rotation %d",
              esp_app_get_description()->version, displayRotation);
@@ -174,6 +188,7 @@ esp_err_t run()
     const bool chargingAtBoot = settings.chargeEnabled;
     const auto charger = setBatteryCharging(chargingAtBoot);
     startBatteryMonitor();
+    startAudio();
     result = powerOnSelfTest(display, settings);
     if (result != ESP_OK) return result;
     if (settings.chargeEnabled != chargingAtBoot || charger != ESP_OK)
