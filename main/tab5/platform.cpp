@@ -364,7 +364,10 @@ esp_err_t runApotris(Display& panel, const Tab5Settings& settings)
     flipLandscape = settings.rotateDisplay;
     deviceSettings = settings;
     tab5SetBrightness(brightness);
-    storage = bsp_sdcard_mount() == ESP_OK;
+    // The launcher leaves the card in SPI mode across a warm restart.
+    bsp_sdcard_cfg_t sdConfig{};
+    storage = bsp_sdcard_sdspi_mount(&sdConfig) == ESP_OK;
+    ESP_LOGI("apotris", "SD saves %s", storage ? "available" : "unavailable");
     esp_timer_create_args_t clock{};
     clock.callback = [](void* task) { xTaskNotifyGive(static_cast<TaskHandle_t>(task)); };
     gameTask = xTaskGetCurrentTaskHandle();
