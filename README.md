@@ -55,7 +55,7 @@ The game opens directly to the main menu. Open **Settings → Tab5** for device 
 - **Skip High Score Name** records scores without asking for a name and hides names on scoreboards. It’s off by default.
 - **Button Test** displays live keyboard and gamepad inputs with audible feedback. Tap Back or hold Esc or Start for one second, then release to return.
 
-The main menu shows an estimated percentage and a dot-matrix charging icon when a Tab5 battery is installed. During play the battery indicator appears at 20% or below. The estimate uses pack voltage, and the charging icon reflects measured current into the pack. [M5Stack Tab5 hardware](https://docs.m5stack.com/en/core/Tab5) · [mpdtab5 battery control and monitoring](https://github.com/rGnng/mpdtab5/blob/cb70a7d1bbf4959a3517ad19098a34c19047c6bb/firmware/README.md)
+Menus, pause, and attract mode show an estimated percentage and a dot-matrix charging icon when a Tab5 battery is installed. During active play the battery indicator appears at 20% or below. The estimate uses pack voltage, and the charging icon reflects measured current into the pack. [M5Stack Tab5 hardware](https://docs.m5stack.com/en/core/Tab5) · [mpdtab5 battery control and monitoring](https://github.com/rGnng/mpdtab5/blob/cb70a7d1bbf4959a3517ad19098a34c19047c6bb/firmware/README.md)
 
 ## Audio
 
@@ -67,9 +67,9 @@ The mixer keeps the selected output active and streams silent PCM between effect
 
 On a USB keyboard, use the arrow keys to navigate, Enter to select, Z to go back, and Esc to pause. Default play controls are Left and Right to move, Down to soft drop, Up or Space to hard drop, X and Z to rotate, A to rotate 180°, C to hold, and S to activate Zone in modes that support it. Use Apotris's Controls menu to change bindings.
 
-The firmware accepts hot-plugged USB HID devices and can use one keyboard and one gamepad together through a USB hub. Set **USB (Next Boot)** to **Compatible** when connecting full- or low-speed peripherals through a high-speed hub. The main menu shows an icon for each connected input device and flashes a slashed gamepad when both are absent. **Button Test** shows their inputs separately. [ESP32-P4 USB host and hub support](https://docs.espressif.com/projects/esp-usb/en/latest/esp32p4/usb_host.html)
+The firmware accepts hot-plugged USB HID devices and can use one keyboard and one gamepad together through a USB hub. Set **USB (Next Boot)** to **Compatible** when connecting full- or low-speed peripherals through a high-speed hub. Menus, pause, and attract mode show an icon for each connected input device and flash a slashed gamepad when both are absent. **Button Test** shows their inputs separately. [ESP32-P4 USB host and hub support](https://docs.espressif.com/projects/esp-usb/en/latest/esp32p4/usb_host.html)
 
-The gamepad parser supports hats, directional buttons, axes, and face buttons. The 8BitDo Pro 3 also works through its included 2.4 GHz USB receiver. The firmware supports the receiver's XInput and Switch-compatible USB modes as well as standard HID gamepads. **Settings → Tab5** shows the controller report rate and battery level. When the controller reports its battery level, the main menu shows it beside the controller icon and gameplay shows an amber warning at 25% or below.
+The gamepad parser supports hats, directional buttons, axes, and face buttons. The 8BitDo Pro 3 also works through its included 2.4 GHz USB receiver. The firmware supports the receiver's XInput and Switch-compatible USB modes as well as standard HID gamepads. **Settings → Tab5** shows the controller report rate and battery level. When the controller reports its battery level, it appears beside the controller icon. Active play shows an amber warning at 25% or below.
 
 Use **Settings → Controls → Rumble** to set the strength and try **Test Rumble** on a supported XInput or Switch-compatible USB controller. Piece locks and clears use a firm two-tick pulse of about 33 ms.
 

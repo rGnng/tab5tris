@@ -16,6 +16,8 @@ Event event;
 StubTouch touch{};
 bool testerRendered;
 int clicks, backs;
+int overlayPolls;
+bool overlayRedrewDuringHold;
 bool pressedBack;
 int64_t clockUs;
 
@@ -65,6 +67,10 @@ esp_err_t esp_lcd_touch_get_data(esp_lcd_touch_handle_t, esp_lcd_touch_point_dat
 
 int main() {
     Display display;
+    const ButtonTestOverlay overlay{
+        [](int64_t, int) { return ++overlayPolls == 20; },
+        [] { if (overlayPolls == 20) overlayRedrewDuringHold = true; },
+    };
     events.push_back({{Left, Left}, {RotateClockwise, RotateClockwise}});
     events.push_back({});
     events.push_back({{}, {}, 100, 610});
@@ -72,15 +78,15 @@ int main() {
     events.push_back({});
     for (int i = 0; i < 36; ++i) events.push_back({{Pause, 0}});
     events.push_back({});
-    assert(runButtonTest(display) == ESP_OK);
-    assert(events.empty() && testerRendered && pressedBack && clicks == 1 && backs == 1);
+    assert(runButtonTest(display, overlay) == ESP_OK);
+    assert(events.empty() && testerRendered && pressedBack && clicks == 1 && backs == 1 && overlayRedrewDuringHold);
 
     for (const int rotation : {0, 180}) {
         displayRotation = rotation;
         pressedBack = false;
         events.push_back({{}, {}, 100, 610});
         events.push_back({});
-        assert(runButtonTest(display) == ESP_OK);
+        assert(runButtonTest(display, overlay) == ESP_OK);
         assert(events.empty() && pressedBack);
     }
     assert(backs == 3);

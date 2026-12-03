@@ -146,7 +146,7 @@ void drawTestKeys(Canvas& canvas, int top, uint16_t held, const TestKey (&keys)[
     }
 }
 
-esp_err_t buttonTest(Display& display, TestControls& controls)
+esp_err_t buttonTest(Display& display, TestControls& controls, const ButtonTestOverlay& overlay)
 {
     constexpr Button back{74, 587, 210, 60};
     uint16_t oldKeyboard = 0, oldPad = 0;
@@ -166,8 +166,9 @@ esp_err_t buttonTest(Display& display, TestControls& controls)
             playBootCue(BootCue::Click);
         const auto keyboard = uint16_t(input.keyboard.keys.held | input.keyboard.keys.pressed);
         const auto pad = uint16_t(input.gamepad.keys.held | input.gamepad.keys.pressed);
+        const bool overlayChanged = overlay.update(now, input.gamepad.connected ? input.gamepad.battery : -1);
         if (first || goingBack || backPressed != backWasPressed || oldKeyboard != keyboard || oldPad != pad ||
-            hadKeyboard != input.keyboard.connected || hadPad != input.gamepad.connected) {
+            hadKeyboard != input.keyboard.connected || hadPad != input.gamepad.connected || overlayChanged) {
             first = false;
             oldKeyboard = keyboard;
             oldPad = pad;
@@ -184,6 +185,7 @@ esp_err_t buttonTest(Display& display, TestControls& controls)
             drawTestKeys(canvas, 357, pad, gamepadTestKeys);
             back.draw(canvas, "BACK", goingBack || backPressed);
             canvas.text(318, 611, 2, muted, "HOLD ESC / START TO GO BACK");
+            overlay.draw();
             if (goingBack) playBootCue(BootCue::Back);
             const auto result = display.present();
             if (goingBack || result != ESP_OK) return result;
@@ -193,10 +195,10 @@ esp_err_t buttonTest(Display& display, TestControls& controls)
 }
 }
 
-esp_err_t runButtonTest(Display& display)
+esp_err_t runButtonTest(Display& display, const ButtonTestOverlay& overlay)
 {
     TestControls controls;
-    return buttonTest(display, controls);
+    return buttonTest(display, controls, overlay);
 }
 
 }

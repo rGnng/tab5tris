@@ -525,26 +525,24 @@ void restoreHud(int back, int left, int width)
             dirtyStrips[back][strip / stripsPerBand][column].set(strip % stripsPerBand);
 }
 
-void sampleHud(const tab5tris::Scanout& scanout, bool mainMenu, bool playing)
+void sampleDeviceStatus(bool activePlay, int controllerPercent, int64_t now)
 {
-    hud.battery = {};
-    hud.usb = {};
-    if (mainMenu || playing) {
-        const auto battery = tab5tris::tabletBattery();
-        if (mainMenu || battery.percent <= lowBatteryPercent)
-            hud.battery = battery;
-    }
-    if (mainMenu)
-        hud.usb = tab5tris::usbInputPresence();
+    const auto battery = tab5tris::tabletBattery();
+    hud.battery = !activePlay || battery.percent <= lowBatteryPercent ? battery : tab5tris::BatteryReading{};
+    hud.usb = activePlay ? tab5tris::UsbInputPresence{} : tab5tris::usbInputPresence();
     static int64_t inputMissingSince = 0;
-    const bool inputMissing = mainMenu && !hud.usb.keyboard && !hud.usb.gamepad;
+    const bool inputMissing = !activePlay && !hud.usb.keyboard && !hud.usb.gamepad;
     if (!inputMissing) inputMissingSince = 0;
-    else if (inputMissingSince == 0) inputMissingSince = renderStarted;
+    else if (inputMissingSince == 0) inputMissingSince = now;
     hud.showInputWarning = inputMissing &&
-        ((renderStarted - inputMissingSince) / inputWarningHalfPeriodUs) % 2 == 0;
-    hud.controllerLow = playing && gamepadBattery >= 0 && gamepadBattery <= lowControllerBatteryPercent;
-    hud.controllerBattery = hud.usb.gamepad || hud.controllerLow ? gamepadBattery : -1;
+        ((now - inputMissingSince) / inputWarningHalfPeriodUs) % 2 == 0;
+    hud.controllerLow = activePlay && controllerPercent >= 0 && controllerPercent <= lowControllerBatteryPercent;
+    hud.controllerBattery = hud.usb.gamepad || hud.controllerLow ? controllerPercent : -1;
     hud.font = tab5FontTiles();
+}
+
+void sampleFps(const tab5tris::Scanout& scanout)
+{
     if (deviceSettings.showFps) {
         static tab5tris::Scanout sample;
         if (hud.panelTenths < 0) sample = scanout;
@@ -570,10 +568,12 @@ void renderFrame()
     }
     renderStarted = esp_timer_get_time();
     outputTime = 0;
-    const bool playing = dynamic_cast<GameScene*>(scene) != nullptr;
-    renderScene = playing ? "game" : "menu";
+    const bool gameScene = dynamic_cast<GameScene*>(scene) != nullptr;
+    const bool activePlay = gameScene && !paused && !demo && !replaying;
+    renderScene = gameScene ? "game" : "menu";
     const auto scanout = display->scanout();
-    sampleHud(scanout, dynamic_cast<MainMenuScene*>(scene) != nullptr, playing);
+    sampleDeviceStatus(activePlay, gamepadBattery, renderStarted);
+    sampleFps(scanout);
     const auto back = display->backBufferIndex();
     if (showStatus(drawnHud[back]) && !sameStatus(hud, drawnHud[back]))
         restoreHud(back, statusLeft, statusWidth);
@@ -918,7 +918,15 @@ void tab5ButtonTest()
 {
     while (transferPending.load(std::memory_order_acquire) || !display->ready())
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(30));
-    const auto result = tab5tris::runButtonTest(*display);
+    const tab5tris::ButtonTestOverlay overlay{
+        [](int64_t now, int controllerPercent) {
+            const auto previous = hud;
+            sampleDeviceStatus(false, controllerPercent, now);
+            return !sameStatus(hud, previous);
+        },
+        [] { drawStatusOverlay(0, tab5tris::screenWidth, {}); },
+    };
+    const auto result = tab5tris::runButtonTest(*display, overlay);
     if (result != ESP_OK)
         ESP_LOGW("apotris", "Button Test stopped: %s", esp_err_to_name(result));
     invalidateScanout();
