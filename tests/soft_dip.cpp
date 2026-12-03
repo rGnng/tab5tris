@@ -72,8 +72,9 @@ esp_err_t nvs_commit(int) { ++commits; return ESP_OK; }
 esp_err_t nvs_get_u32(int, const char*, uint32_t* value) { *value=stored; return commits ? ESP_OK : -1; }
 void nvs_close(int) {}
 
-void press(Key key) { events.push_back({{key,key}}); }
-void tap(int x,int y) { events.push_back({{}, {}, x, y}); }
+void press(Key key) { events.push_back({{key,key}}); events.push_back({}); }
+void touchAt(int x,int y) { events.push_back({{}, {}, x, y}); }
+void tap(int x,int y) { touchAt(x, y); events.push_back({}); }
 int main() {
     BootControls controls;
     Display display;
@@ -85,14 +86,23 @@ int main() {
     assert(pressedSoftDip && pressedContinue && presentBootPress(display, BootCue::Confirm) == ESP_OK);
     press(RotateClockwise);
     auto input=controls.poll(esp_timer_get_time());
+    assert(softDipPressed(input) && !wantsSoftDip(input));
+    input=controls.poll(esp_timer_get_time());
     assert(wantsSoftDip(input) && !wantsContinue(input));
     events.push_back({{}, {Select,Select}});
+    events.push_back({});
+    input=controls.poll(esp_timer_get_time());
+    assert(softDipPressed(input) && !wantsSoftDip(input));
     input=controls.poll(esp_timer_get_time());
     assert(wantsSoftDip(input) && !wantsContinue(input));
     press(Other);
     input=controls.poll(esp_timer_get_time());
+    assert(continuePressed(input) && !wantsContinue(input));
+    input=controls.poll(esp_timer_get_time());
     assert(!wantsSoftDip(input) && wantsContinue(input));
     tap(100,610);
+    input=controls.poll(esp_timer_get_time());
+    assert(softDipPressed(input) && !wantsSoftDip(input));
     input=controls.poll(esp_timer_get_time());
     assert(wantsSoftDip(input));
     events.push_back({});
@@ -116,6 +126,7 @@ int main() {
     press(Play);
     events.push_back({{}, {RotateClockwise,RotateClockwise}});
     for(int i=0; i<35; ++i) events.push_back({{Pause,0}});
+    events.push_back({});
     press(Down);
     press(Play);
     assert(openSoftDip(display, controls, settings)==ESP_OK);
@@ -138,6 +149,8 @@ int main() {
 
     displayRotation=0;
     tap(100,610);
+    input=controls.poll(esp_timer_get_time());
+    assert(softDipPressed(input) && !wantsSoftDip(input));
     input=controls.poll(esp_timer_get_time());
     assert(wantsSoftDip(input));
     events.push_back({});
@@ -167,5 +180,20 @@ int main() {
     assert(openSoftDip(display, controls, settings) == ESP_OK);
     assert(demoSoundText == "0" && settings.demoSoundLevel == 0 && loadSoftDip().demoSoundLevel == 0);
     assert(pressedAdjustment && clicks > 0 && confirms > 0 && backs > 0);
+
+    for (int frame = 0; frame < 16; ++frame) touchAt(1100, 200);
+    events.push_back({});
+    touchAt(1100, 200);
+    touchAt(1100, 250);
+    events.push_back({});
+    tap(820, 580);
+    assert(openSoftDip(display, controls, settings) == ESP_OK);
+    assert(settings.demoSoundLevel == 2 && loadSoftDip().demoSoundLevel == 2);
+
+    for (int frame = 0; frame < 16; ++frame) touchAt(650, 200);
+    events.push_back({});
+    tap(820, 580);
+    assert(openSoftDip(display, controls, settings) == ESP_OK);
+    assert(settings.demoSoundLevel == 0 && events.empty());
     puts("Soft DIP input, touch at both rotations, save/reload, Button Test, and cancel passed");
 }

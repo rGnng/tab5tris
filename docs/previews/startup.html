@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tab5tris startup designs</title>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; background: #14171c; color: #f2f3f5; font: 15px/1.5 system-ui, sans-serif; }
+header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px; padding: 22px max(24px, calc((100vw - 1424px) / 2)); border-bottom: 1px solid #353a43; }
+h1, h2 { margin: 0; }
+h1 { font-size: 22px; font-weight: 650; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+select, button { color: inherit; font: inherit; cursor: pointer; }
+.toolbar button, select, .pick { background: #212630; border: 1px solid #48505e; border-radius: 7px; padding: 7px 12px; }
+.toolbar button[aria-pressed="true"] { background: #e3eaf7; color: #172130; }
+:focus-visible { outline: 2px solid #9fcaff; outline-offset: 3px; }
+main { width: min(1424px, calc(100% - 40px)); margin: 22px auto; }
+.view { position: relative; aspect-ratio: 16/9; margin: auto; max-width: 1280px; overflow: hidden; background: #080a0b; border-radius: 8px; }
+.view > .screen { transform: scale(var(--scale, 1)); transform-origin: left top; }
+[hidden] { display: none !important; }
+.hint { margin: 12px auto; max-width: 1280px; color: #aeb8c8; font-size: 13px; }
+.gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 620px), 1fr)); gap: 16px; }
+.gallery article { background: #20242b; border: 1px solid #343b45; border-radius: 8px; overflow: hidden; }
+.pick { margin: 12px; }
+.twins { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; background: #3b424a; }
+.mini { aspect-ratio: 16/9; overflow: hidden; }
+.mini > .screen { transform: scale(var(--scale, .25)); transform-origin: top left; }
+.screen { min-width: 1280px; max-width: 1280px; width: 1280px; height: 720px; --selected: var(--accent); background: var(--bg); color: var(--fg); font-family: var(--face, ui-monospace, monospace); display: flex; flex-direction: column; padding: 46px 58px 36px; position: relative; user-select: none; overflow: hidden; }
+.screen h2 { font-size: 36px; line-height: 1.12; color: var(--accent); letter-spacing: -.025em; }
+.brand { color: var(--muted); font-size: 18px; line-height: 1; letter-spacing: .13em; margin-bottom: 11px; text-transform: uppercase; }
+.status { border: 1px solid var(--rule); color: var(--accent); padding: 7px 13px; font-size: 18px; white-space: nowrap; }
+.screen-head { display: flex; align-items: center; justify-content: space-between; gap: 20px; border-bottom: 2px solid var(--rule); padding-bottom: 21px; }
+.content { flex: 1; min-height: 0; margin: 24px 0 20px; }
+.actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.action-set { display: flex; align-items: center; gap: 12px; }
+.screen button { touch-action: none; border: 1px solid var(--rule); background: var(--panel); color: var(--fg); border-radius: var(--radius, 2px); min-height: 44px; padding: 0 16px; font-size: 19px; line-height: 1.15; }
+.screen button.primary { background: var(--accent); color: var(--inverse); border-color: var(--accent); font-weight: 700; }
+.screen button:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.screen button[data-held], .screen .keycap.active { background: var(--accent); color: var(--inverse); box-shadow: inset 0 3px 0 #0003; transform: translateY(2px); }
+.screen button.primary[data-held] { background: var(--fg); border-color: var(--fg); }
+.action-set button, .actions > button { min-height: 52px; }
+.small { color: var(--muted); font-size: 16px; }
+.group { margin: 0; }
+.group + .group { margin-top: 7px; }
+.group-title { display: none; margin: 0 0 8px; font-size: 17px; color: var(--accent); }
+.reading, .setting { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; border-bottom: 1px solid var(--rule); }
+.reading strong, .setting label { font-weight: 550; font-size: 21px; }
+.reading output { color: var(--accent); font-size: 21px; text-align: right; }
+.control { display: flex; align-items: stretch; gap: 5px; }
+.control .value { min-width: 250px; }
+.control .step { min-width: 49px; padding: 0; font-size: 27px; }
+.post-note { margin: 14px 0 0; color: var(--muted); font-size: 18px; }
+.progress { height: 5px; background: var(--accent); margin: 14px 0 0; }
+.keys { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0 30px; }
+.keycap { padding: 10px 15px; background: var(--panel); border: 1px solid var(--rule); border-radius: var(--radius, 2px); color: var(--muted); font-size: 18px; }
+.screen .test-label { font-size: 21px; font-weight: 650; color: var(--fg); }
+/* Design-specific structures and materials */
+.terminal { background-image: repeating-linear-gradient(0deg, #0000 0 3px, #0002 4px 5px); }
+.terminal .screen-head, .terminal .reading, .terminal .setting { border-style: dashed; }
+.terminal .actions button { border-style: dashed; }
+.paper .screen-head { border-bottom: 4px solid var(--accent); }
+.paper .setting label, .paper .reading strong { text-transform: uppercase; font-size: 17px; letter-spacing: .08em; }
+.paper .reading output { background: var(--panel); padding: 3px 10px; }
+.split .content { display: grid; grid-template-columns: 1fr 1fr; align-content: start; gap: 13px 30px; }
+.split .group { margin: 0; }
+.split .group-title { display: block; }
+.split .control .value { min-width: 128px; }
+.split .control button { font-size: 17px; padding: 0 9px; }
+.split .group { border: 1px solid var(--rule); background: var(--panel); padding: 12px 14px; border-radius: var(--radius); }
+.split .reading:last-child, .split .setting:last-child { border-bottom: 0; }
+.split .reading, .split .setting { min-height: 51px; }
+.split .setting label, .split .reading strong { font-size: 17px; }
+.split .reading output { font-size: 16px; }
+.split .post-note, .split .progress { grid-column: 1 / -1; margin-top: 0; }
+.high .screen-head { border-bottom: 2px solid var(--fg); }
+.high h2 { font-size: 47px; }
+.high .brand { display: none; }
+.high .reading strong, .high .setting label { font-size: 24px; }
+.high .status { border: 2px solid var(--fg); }
+.high .screen-head { padding-bottom: 15px; }
+.blocks .brand { padding: 7px 11px; color: var(--inverse); background: var(--accent); width: max-content; }
+.blocks .reading, .blocks .setting { border: 0; margin-bottom: 4px; background: var(--panel); padding: 0 13px; }
+.blocks .setting { min-height: 50px; }
+.blocks .content { margin-top: 14px; }
+.blocks .control button { border: 0; background: var(--bg); }
+.blocks .control button[data-held] { background: var(--accent); }
+.stack .group-title { display: block; }
+.stack .content { display: flex; flex-direction: column; gap: 10px; }
+.stack .group { padding-left: 15px; border-left: 3px solid var(--accent); margin: 0; }
+.stack .group-title { margin: 0; }
+.stack .reading, .stack .setting { min-height: 40px; }
+.stack .control button { min-height: 38px; }
+.stack .content { margin-top: 14px; }
+.stack .post-note, .stack .progress { margin-top: 0; }
+.ribbon .screen-head { padding: 14px 20px; background: var(--accent); color: var(--inverse); border: 0; }
+.ribbon .screen-head h2, .ribbon .brand, .ribbon .status { color: var(--inverse); }
+.ribbon .status { border-color: currentColor; }
+.ribbon .brand { font-size: 14px; margin-bottom: 5px; }
+.ribbon .content { margin-top: 15px; }
+.ribbon .reading, .ribbon .setting { min-height: 51px; }
+@media (max-width: 650px) { header { padding: 16px; } main { width: calc(100% - 24px); margin-top: 12px; } .toolbar { gap: 5px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Tab5tris startup designs</h1>
+  <div class="toolbar">
+    <label for="design">Design</label><select id="design"></select>
+    <button id="post-tab" aria-pressed="false">Self-test</button>
+    <button id="dip-tab" aria-pressed="false">Soft DIP</button>
+    <button id="gallery-tab" aria-pressed="true">Gallery</button>
+  </div>
+</header>
+<main>
+  <section id="gallery" class="gallery" aria-label="Ten startup designs"></section>
+  <div id="preview" class="view" aria-label="Interactive Tab5 preview" hidden></div>
+  <p id="hint" class="hint" hidden>Release to activate. Hold − or + to repeat. Use Tab and Enter to operate the focused control. Settings apply only to this preview.</p>
+</main>
+<script>
+const designs = [
+  {name:'Amber Instrument', style:'', colors:['#080b0d','#f0f3ea','#a1b1ad','#14272d','#fbd069','#201705','#35505a']},
+  {name:'Green Terminal', style:'terminal', colors:['#08120e','#d4efdb','#9cc6aa','#13271b','#7feb9d','#071a0d','#345c42']},
+  {name:'Service Manual', style:'paper', face:'system-ui, sans-serif', colors:['#f5f1e5','#27241e','#5c574d','#e8e1cf','#222f46','#ffffff','#baa986']},
+  {name:'Indigo Deck', style:'split', face:'system-ui, sans-serif', radius:'13px', colors:['#101728','#f0f4ff','#a1afcc','#1c2842','#a8baff','#172243','#3f5179']},
+  {name:'High Contrast', style:'high', face:'system-ui, sans-serif', colors:['#070809','#f9faf9','#bac2c5','#16191b','#ffffff','#121212','#52595c']},
+  {name:'Vermilion Panel', style:'blocks', colors:['#231519','#fff1ec','#deaea2','#382323','#ff9175','#30180f','#744a42']},
+  {name:'Cobalt Utility', style:'split ribbon', face:'system-ui, sans-serif', radius:'5px', colors:['#eef4ff','#102852','#435983','#dbe7fb','#204eb9','#ffffff','#9aadd4']},
+  {name:'Teal Console', style:'stack', colors:['#101e20','#e6f5f1','#a4c2bf','#203235','#83e3ce','#0b2b24','#3a605e']},
+  {name:'Sand and Plum', style:'split paper', face:'system-ui, sans-serif', radius:'10px', colors:['#fbf2e3','#342239','#645269','#f1e3d5','#752c65','#ffffff','#d4b4c3']},
+  {name:'Violet Night', style:'ribbon', colors:['#1c1826','#f6e9ff','#c7adcf','#302740','#e2b7f9','#311b43','#5b466c']}
+];
+const defaults = {delay:10, sound:0, rotation:true, usb:true, fps:false, auto:true, battery:true, scores:false};
+const settingGroups = [
+  ['Attract mode', [['delay','Demo Mode'],['sound','Demo Sound']]],
+  ['Display', [['rotation','Screen Rotation'],['fps','FPS Display']]],
+  ['Hardware', [['usb','USB Mode (next boot)'],['battery','Battery Charging']]],
+  ['Startup and scores', [['auto','Auto Skip Self-Test'],['scores','Skip High Score Name']]]
+];
+const readingGroups = [
+  ['Display', [['Framebuffers','DSI double buffer'],['Panel refresh','57.24 Hz'],['PPA clear','OK']]],
+  ['Hardware', [['USB-A host','OK'],['Gamepad','Connected'],['Tab5 battery','8.36 V']]]
+];
+const keys = [['ArrowUp','Up'],['ArrowDown','Down'],['ArrowLeft','Left'],['ArrowRight','Right'],['Enter','Enter'],['Escape','Esc'],['KeyX','X'],['KeyZ','Z'],['Space','Space'],['Tab','Tab']];
+let designIndex = 0, page = 'gallery', settings = {...defaults}, saved = {...defaults};
+let lastDelay = 10, lastSound = 9, audio, press = null, repeatTimeout, repeatInterval;
+const designPicker = document.querySelector('#design');
+const preview = document.querySelector('#preview');
+const gallery = document.querySelector('#gallery');
+const heldKeys = new Set();
+const button = (action, text, extra='') => `<button type="button" data-action="${action}" ${extra}>${text}</button>`;
+function value(key, state) {
+  if (key === 'delay') return state.delay ? `${state.delay} sec` : 'Off';
+  if (key === 'sound') return state.sound;
+  if (key === 'rotation') return state.rotation ? '180°' : '0°';
+  if (key === 'usb') return state.usb ? 'Compatibility' : 'High speed';
+  return state[key] ? 'On' : 'Off';
+}
+function styles(design) {
+  return ['bg','fg','muted','panel','accent','inverse','rule'].map((key, i) => `--${key}:${design.colors[i]}`).join(';') + (design.face ? `;--face:${design.face}` : '') + (design.radius ? `;--radius:${design.radius}` : '');
+}
+function screen(kind, design, state) {
+  const isPost = kind === 'post', isTest = kind === 'test';
+  const title = isPost ? 'Power-on self-test' : isTest ? 'Button Test' : 'Soft DIP';
+  const status = isPost ? '<span class="status">Checks complete</span>' : '';
+  let content, actions;
+  if (isPost) {
+    content = readingGroups.map(([group, rows]) => `<section class="group"><h3 class="group-title">${group}</h3>${rows.map(([label, text]) => `<div class="reading"><strong>${label}</strong><output>${text}</output></div>`).join('')}</section>`).join('');
+    content += '<div class="progress"></div><p class="post-note">Ready to start Apotris</p>';
+    actions = `${button('dip','Soft DIP')}<div class="action-set"><span class="small">Enter / A</span>${button('continue','Continue','class="primary"')}</div>`;
+  } else if (isTest) {
+    content = `<div class="test-label">Keyboard</div><div class="keys">${keys.map(([key,label]) => `<span class="keycap" data-key="${key}">${label}</span>`).join('')}</div><div class="test-label">Gamepad</div><div class="keys" id="gamepad-keys">${['Up','Down','Left','Right','A','B','X','Y','Select','Start'].map((label,i)=>`<span class="keycap" data-pad="${i}">${label}</span>`).join('')}</div>`;
+    actions = `${button('leave-test','Back')}<span class="small">Key and gamepad states follow input</span>`;
+  } else {
+    content = settingGroups.map(([group, rows]) => `<section class="group"><h3 class="group-title">${group}</h3>${rows.map(([key, label]) => {
+      const numeric = key === 'delay' || key === 'sound';
+      const option = button(`toggle-${key}`, `<span data-value="${key}">${value(key, state)}</span>`, `class="value" aria-label="${label}"`);
+      return `<div class="setting"><label>${label}</label><div class="control">${numeric ? button(`decrease-${key}`,'−',`class="step" data-repeat aria-label="Decrease ${label}"`) : ''}${option}${numeric ? button(`increase-${key}`,'+',`class="step" data-repeat aria-label="Increase ${label}"`) : ''}</div></div>`;
+    }).join('')}</section>`).join('');
+    actions = `${button('test','Button Test')}<div class="action-set">${button('cancel','Cancel')}${button('save','Save and Continue','class="primary"')}</div>`;
+  }
+  return `<div class="screen ${design.style}" style="${styles(design)}"><div class="screen-head"><div><div class="brand">Tab5tris</div><h2>${title}</h2></div>${status}</div><div class="content">${content}</div><div class="actions">${actions}</div></div>`;
+}
+const resize = new ResizeObserver(items => items.forEach(({ target, contentRect }) => target.style.setProperty('--scale', contentRect.width / 1280)));
+resize.observe(preview);
+designs.forEach((design, index) => {
+  designPicker.add(new Option(design.name, index));
+  const tile = document.createElement('article');
+  tile.innerHTML = `<button type="button" class="pick" data-design="${index}">${design.name}</button><div class="twins" inert><div class="mini">${screen('post', design, defaults)}</div><div class="mini">${screen('dip', design, defaults)}</div></div>`;
+  gallery.append(tile);
+  tile.querySelectorAll('.mini').forEach(el => resize.observe(el));
+});
+function show(next) {
+  endPress();
+  page = next;
+  gallery.hidden = next !== 'gallery';
+  preview.hidden = next === 'gallery';
+  document.querySelector('#hint').hidden = preview.hidden;
+  if (!preview.hidden) preview.innerHTML = screen(page, designs[designIndex], settings);
+  document.querySelector('#post-tab').setAttribute('aria-pressed', page === 'post');
+  document.querySelector('#dip-tab').setAttribute('aria-pressed', page === 'dip' || page === 'test');
+  document.querySelector('#gallery-tab').setAttribute('aria-pressed', page === 'gallery');
+}
+function cue(kind = 'click') {
+  audio ??= new (window.AudioContext || window.webkitAudioContext)();
+  if (audio.state === 'suspended') audio.resume().catch(()=>{});
+  const oscillator = audio.createOscillator(), gain = audio.createGain(), now = audio.currentTime;
+  const duration = {click:.022, confirm:.045, back:.065}[kind];
+  oscillator.frequency.value = kind === 'click' ? 1200 : 880;
+  gain.gain.setValueAtTime(0, now);
+  gain.gain.linearRampToValueAtTime(.065, now + duration / 8);
+  gain.gain.setValueAtTime(.065, now + duration * 7 / 8);
+  gain.gain.linearRampToValueAtTime(0, now + duration);
+  oscillator.connect(gain); gain.connect(audio.destination);
+  oscillator.start(now); oscillator.stop(now + duration);
+}
+function perform(action) {
+  const [verb,key] = action.split('-');
+  if (verb === 'increase' || verb === 'decrease' || verb === 'toggle') {
+    if (key === 'delay' || key === 'sound') {
+      const max = key === 'delay' ? 999 : 9;
+      settings[key] = verb === 'toggle' ? (settings[key] ? 0 : key === 'delay' ? lastDelay : lastSound) :
+        Math.max(0, Math.min(max, settings[key] + (verb === 'increase' ? 1 : -1)));
+      if (settings.delay) lastDelay = settings.delay;
+      if (settings.sound) lastSound = settings.sound;
+    } else settings[key] = !settings[key];
+    preview.querySelector(`[data-value="${key}"]`).textContent = value(key, settings);
+    cue(verb === 'toggle' ? 'confirm' : 'click');
+    return;
+  }
+  cue(['cancel','leave-test'].includes(action) ? 'back' : 'confirm');
+  if (action === 'dip' || action === 'leave-test') { show('dip'); return; }
+  if (action === 'test') { show('test'); return; }
+  if (action === 'save') saved = {...settings};
+  if (action === 'cancel') settings = {...saved};
+  show('post');
+  if (action === 'save' || action === 'continue') {
+    const status = preview.querySelector('.status');
+    status.textContent = action === 'save' ? 'Settings applied' : 'Ready to play';
+  }
+}
+function inside(el, x, y) {
+  const r = el.getBoundingClientRect();
+  return x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+}
+function startPress(el, pointer) {
+  if (press) return;
+  press = { el, pointer, repeated:false, inside:true };
+  el.dataset.held = '';
+  if (!el.hasAttribute('data-repeat')) return;
+  const repeat = () => {
+    if (!press?.inside) return;
+    press.repeated = true;
+    perform(el.dataset.action);
+  };
+  repeatTimeout = setTimeout(() => { repeat(); repeatInterval = setInterval(repeat, 75); }, 350);
+}
+function endPress() {
+  if (!press) return;
+  delete press.el.dataset.held;
+  clearTimeout(repeatTimeout); clearInterval(repeatInterval);
+  press = null;
+}
+function releasePress(insideButton) {
+  const action = press?.el.dataset.action;
+  const activate = insideButton && press && !press.repeated;
+  endPress();
+  if (activate) perform(action);
+}
+preview.addEventListener('pointerdown', e => {
+  const el = e.target.closest('[data-action]');
+  if (!el || press || e.button !== 0) return;
+  startPress(el, e.pointerId);
+  el.setPointerCapture(e.pointerId);
+});
+preview.addEventListener('pointermove', e => {
+  if (press?.pointer !== e.pointerId) return;
+  press.inside = inside(press.el, e.clientX, e.clientY);
+  press.el.toggleAttribute('data-held', press.inside);
+});
+preview.addEventListener('pointerup', e => {
+  if (press?.pointer === e.pointerId) releasePress(inside(press.el, e.clientX, e.clientY));
+});
+preview.addEventListener('pointercancel', endPress);
+preview.addEventListener('lostpointercapture', endPress);
+preview.addEventListener('click', e => {
+  const el = e.target.closest('[data-action]');
+  if (el && e.detail === 0) perform(el.dataset.action);
+});
+document.addEventListener('keydown', e => {
+  const focused = e.target.closest?.('#preview [data-action]');
+  const activate = e.key === 'Enter' || e.key === ' ';
+  if (page === 'test' && e.code !== 'Tab' && !(focused && activate)) {
+    e.preventDefault(); heldKeys.add(e.code);
+    preview.querySelector(`[data-key="${e.code}"]`)?.classList.add('active');
+    if (!e.repeat) cue();
+    return;
+  }
+  if (page === 'post' && e.code === 'KeyX') {
+    e.preventDefault(); if (!e.repeat) startPress(preview.querySelector('[data-action="dip"]'), null); return;
+  }
+  const el = focused || (page === 'post' && e.key === 'Enter' && e.target === document.body ?
+    preview.querySelector('[data-action="continue"]') : null);
+  if (!el || !activate) return;
+  e.preventDefault();
+  if (!e.repeat) startPress(el, null);
+});
+document.addEventListener('keyup', e => {
+  if (page === 'test' && heldKeys.has(e.code)) {
+    heldKeys.delete(e.code); preview.querySelector(`[data-key="${e.code}"]`)?.classList.remove('active');
+    return;
+  }
+  if (press?.pointer === null && (e.key === 'Enter' || e.key === ' ' || e.code === 'KeyX')) {
+    e.preventDefault(); releasePress(true);
+  }
+});
+window.addEventListener('blur', endPress);
+function readPad() {
+  if (page === 'test' && navigator.getGamepads) {
+    const pad = [...navigator.getGamepads()].find(Boolean);
+    const mapping = [12,13,14,15,0,1,2,3,8,9];
+    preview.querySelectorAll('[data-pad]').forEach((cap,i) => cap.classList.toggle('active', !!pad?.buttons[mapping[i]]?.pressed));
+  }
+  requestAnimationFrame(readPad);
+}
+requestAnimationFrame(readPad);
+gallery.addEventListener('click', e => {
+  const pick = e.target.closest('[data-design]');
+  if (!pick) return;
+  designIndex = Number(pick.dataset.design); designPicker.value = designIndex; show('post');
+});
+designPicker.addEventListener('change', () => { designIndex = Number(designPicker.value); show(page === 'gallery' ? 'post' : page); });
+document.querySelector('#post-tab').addEventListener('click', () => show('post'));
+document.querySelector('#dip-tab').addEventListener('click', () => show('dip'));
+document.querySelector('#gallery-tab').addEventListener('click', () => show('gallery'));
+show('gallery');
+</script>
+</body>
+</html>

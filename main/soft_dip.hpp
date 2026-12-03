@@ -30,14 +30,24 @@ struct SoftDipSettings {
     bool skipHighScoreName = false;
 };
 
+struct BootTouch {
+    int startX = -1, startY = -1;
+    int x = -1, y = -1;
+    int64_t startedAt = 0;
+    bool held = false;
+    bool released = false;
+};
+
 struct BootInput {
     GamepadReading gamepad;
     KeyboardReading keyboard;
-    int x = -1;
-    int y = -1;
+    BootTouch touch;
+    uint16_t keyboardReleased = 0, gamepadReleased = 0;
 
     bool confirm() const;
     bool cancel() const;
+    bool confirmHeld() const;
+    bool cancelHeld() const;
 };
 
 class BootControls {
@@ -51,14 +61,17 @@ public:
 private:
     esp_lcd_touch_handle_t touch_ = nullptr;
     int64_t nextTouchPoll_ = 0;
-    bool touched_ = false;
+    BootTouch contact_;
+    uint16_t previousKeyboard_ = 0, previousGamepad_ = 0;
 };
 
 SoftDipSettings loadSoftDip();
 void drawSoftDipButton(Canvas& canvas, bool pressed = false);
 bool wantsSoftDip(const BootInput& input);
+bool softDipPressed(const BootInput& input);
 void drawContinueButton(Canvas& canvas, bool pressed = false);
 bool wantsContinue(const BootInput& input);
+bool continuePressed(const BootInput& input);
 esp_err_t presentBootPress(Display& display, BootCue cue);
 esp_err_t openSoftDip(Display& display, BootControls& controls, SoftDipSettings& settings);
 

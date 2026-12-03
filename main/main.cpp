@@ -131,10 +131,12 @@ esp_err_t powerOnSelfTest(Display& display, SoftDipSettings& settings)
     post.start = esp_timer_get_time();
 
     bool openSettings = false;
+    bool softDipHeld = false;
     while (true) {
         const int64_t now = esp_timer_get_time();
         const auto stats = display.scanout();
         const auto input = controls.poll(now);
+        softDipHeld = softDipPressed(input);
         if (!openSettings && wantsSoftDip(input)) {
             openSettings = true;
             playBootCue(BootCue::Confirm);
@@ -142,7 +144,7 @@ esp_err_t powerOnSelfTest(Display& display, SoftDipSettings& settings)
         const bool complete = now - post.start >= postUs;
         drawPost(display, post, stats, now, input.gamepad, post.swaps == 0, complete,
                  complete && !settings.autoAdvance && !openSettings, openSettings);
-        if (post.swaps < 2 || openSettings) drawSoftDipButton(display.canvas(), openSettings);
+        drawSoftDipButton(display.canvas(), softDipHeld || openSettings);
         result = display.present();
         if (result != ESP_OK) {
             return result;
@@ -158,16 +160,28 @@ esp_err_t powerOnSelfTest(Display& display, SoftDipSettings& settings)
              initial.refreshHz(), initial.longestUs, post.swaps,
              initial.boundaries - post.firstBoundary, esp_err_to_name(post.usb), tabletBattery().millivolts);
 
-    if (!openSettings && !settings.autoAdvance) {
+    if (!openSettings && (!settings.autoAdvance || softDipHeld)) {
+        bool continueHeld = false;
         for (;;) {
             const auto input = controls.poll(esp_timer_get_time());
             openSettings = wantsSoftDip(input);
-            if (openSettings || wantsContinue(input)) {
+            if (openSettings || (!settings.autoAdvance && wantsContinue(input))) {
                 if (openSettings) drawSoftDipButton(display.canvas(), true);
                 else drawContinueButton(display.canvas(), true);
                 result = presentBootPress(display, BootCue::Confirm);
                 if (result != ESP_OK) return result;
                 break;
+            }
+            const bool softDipDown = softDipPressed(input);
+            const bool continueDown = !settings.autoAdvance && continuePressed(input);
+            if (settings.autoAdvance && !softDipDown) break;
+            if (softDipHeld != softDipDown || continueHeld != continueDown) {
+                softDipHeld = softDipDown;
+                continueHeld = continueDown;
+                drawSoftDipButton(display.canvas(), softDipHeld);
+                if (!settings.autoAdvance) drawContinueButton(display.canvas(), continueHeld);
+                result = display.present();
+                if (result != ESP_OK) return result;
             }
             vTaskDelay(pdMS_TO_TICKS(10));
         }

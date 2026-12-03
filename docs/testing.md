@@ -21,7 +21,7 @@ ctest --test-dir build/host-tests --output-on-failure
 | Rendering and attract mode | Check reference RGB565 pixels for the main menu, attract mode, and Zone flashes. Verify direct menu startup, demo-off behavior, and the return from attract mode. |
 | Keyboard and controller | Decode keyboard and controller reports, hats, extra buttons, battery telemetry, and malformed reports. Check Switch-compatible and XInput rumble packets and the playback and stop of an Apotris test pattern. |
 | Compact text | Check the designed small glyphs in Dot Matrix mode, clipping at the text-area edges, and clearing the last row. |
-| Soft DIP | Drive the actual menu against test storage. Check touch in both orientations, keyboard and gamepad entry, continuation inputs, Button Test, save and reload, cancel, mute on first boot, and defaults for older records. |
+| Soft DIP | Drive the actual menu against test storage. Check release-to-activate, touch drag cancellation, repeated adjustments, touch in both orientations, keyboard and gamepad input, Button Test, and saved settings. |
 | High scores | Save score-based, timed, graded, and Death rankings without names. Check that the scoreboard hides names while preserving scores and shows existing names when the switch is off. |
 | Tablet battery | Feed the actual monitor emulated INA226 reads for absent, charging, idle, discharging, and stale ADC states. Check qualification and percentage. |
 

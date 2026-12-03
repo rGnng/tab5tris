@@ -22,13 +22,25 @@ constexpr Pixel paper = rgb(236, 242, 232);
 constexpr Pixel muted = rgb(105, 135, 130);
 constexpr Pixel panel = rgb(20, 37, 40);
 constexpr Pixel warning = rgb(255, 143, 95);
+constexpr int64_t repeatDelayUs = 350'000;
+constexpr int64_t repeatIntervalUs = 75'000;
 
 struct Button {
     int x, y, width, height;
 
-    bool tapped(const BootInput& input) const
+    bool contains(int px, int py) const
     {
-        return input.x >= x && input.x < x + width && input.y >= y && input.y < y + height;
+        return px >= x && px < x + width && py >= y && py < y + height;
+    }
+
+    bool hasTouch(const BootTouch& touch) const
+    {
+        return contains(touch.startX, touch.startY) && contains(touch.x, touch.y);
+    }
+
+    bool clicked(const BootInput& input) const
+    {
+        return input.touch.released && hasTouch(input.touch);
     }
 
     void draw(Canvas& canvas, std::string_view label, bool focused = false, bool outlined = false,
@@ -67,7 +79,23 @@ struct ButtonPress {
     {
         return row == buttonRow && direction == buttonDirection;
     }
+
+    bool operator!=(const ButtonPress& other) const { return !matches(other.row, other.direction); }
 };
+
+ButtonPress touchedButton(const BootTouch& touch)
+{
+    if (testButton.hasTouch(touch)) return {Test};
+    if (saveButton.hasTouch(touch)) return {Save};
+    if (cancelButton.hasTouch(touch)) return {Cancel};
+    for (int row = DemoDelay; row < Test; ++row) {
+        if (valueButton(row).hasTouch(touch)) return {row};
+        if (row > DemoSound) continue;
+        if (minusButton(row).hasTouch(touch)) return {row, -1};
+        if (plusButton(row).hasTouch(touch)) return {row, 1};
+    }
+    return {};
+}
 
 uint32_t encode(const SoftDipSettings& settings)
 {
@@ -156,24 +184,28 @@ esp_err_t buttonTest(Display& display, BootControls& controls)
 {
     constexpr Button back{74, 587, 210, 60};
     uint16_t oldKeyboard = 0, oldPad = 0;
-    bool hadKeyboard = false, hadPad = false, first = true;
+    bool hadKeyboard = false, hadPad = false, first = true, backWasPressed = false;
     int64_t holdStart = 0;
     for (;;) {
         const auto now = esp_timer_get_time();
         const auto input = controls.poll(now);
         const auto exitKeys = (input.keyboard.keys.held | input.gamepad.keys.held) & Pause;
+        if (exitKeys && holdStart == 0) holdStart = now;
+        const bool heldToExit = holdStart && now - holdStart >= 1'000'000;
         if (!exitKeys) holdStart = 0;
-        else if (holdStart == 0) holdStart = now;
-        const bool goingBack = back.tapped(input) || (holdStart && now - holdStart >= 1'000'000);
+        const bool backPressed = (exitKeys && heldToExit) || (input.touch.held && back.hasTouch(input.touch));
+        const bool goingBack = back.clicked(input) ||
+                               (heldToExit && ((input.keyboardReleased | input.gamepadReleased) & Pause));
         if (!goingBack && (input.keyboard.keys.pressed || input.gamepad.keys.pressed))
             playBootCue(BootCue::Click);
         const auto keyboard = uint16_t(input.keyboard.keys.held | input.keyboard.keys.pressed);
         const auto pad = uint16_t(input.gamepad.keys.held | input.gamepad.keys.pressed);
-        if (first || goingBack || oldKeyboard != keyboard || oldPad != pad ||
+        if (first || goingBack || backPressed != backWasPressed || oldKeyboard != keyboard || oldPad != pad ||
             hadKeyboard != input.keyboard.connected || hadPad != input.gamepad.connected) {
             first = false;
             oldKeyboard = keyboard;
             oldPad = pad;
+            backWasPressed = backPressed;
             hadKeyboard = input.keyboard.connected;
             hadPad = input.gamepad.connected;
             display.clear(0);
@@ -184,7 +216,7 @@ esp_err_t buttonTest(Display& display, BootControls& controls)
             drawTestKeys(canvas, 173, keyboard, keyboardTestKeys);
             canvas.text(74, 321, 3, paper, hadPad ? "GAMEPAD" : "GAMEPAD / DISCONNECTED");
             drawTestKeys(canvas, 357, pad, gamepadTestKeys);
-            back.draw(canvas, "BACK", true, false, goingBack);
+            back.draw(canvas, "BACK", true, false, goingBack || backPressed);
             canvas.text(318, 611, 2, muted, "HOLD ESC / START TO GO BACK");
             if (goingBack) return presentBootPress(display, BootCue::Back);
             const auto result = display.present();
@@ -197,12 +229,22 @@ esp_err_t buttonTest(Display& display, BootControls& controls)
 
 bool BootInput::confirm() const
 {
-    return (keyboard.keys.pressed & Play) || (gamepad.keys.pressed & (Play | RotateClockwise));
+    return (keyboardReleased & Play) || (gamepadReleased & (Play | RotateClockwise));
 }
 
 bool BootInput::cancel() const
 {
-    return (keyboard.keys.pressed | gamepad.keys.pressed) & (Pause | RotateAnticlockwise);
+    return (keyboardReleased | gamepadReleased) & (Pause | RotateAnticlockwise);
+}
+
+bool BootInput::confirmHeld() const
+{
+    return (keyboard.keys.held & Play) || (gamepad.keys.held & (Play | RotateClockwise));
+}
+
+bool BootInput::cancelHeld() const
+{
+    return (keyboard.keys.held | gamepad.keys.held) & (Pause | RotateAnticlockwise);
 }
 
 BootControls::BootControls()
@@ -222,18 +264,34 @@ BootControls::~BootControls()
 
 BootInput BootControls::poll(int64_t now)
 {
-    BootInput input{readGamepad(), takeKeyboard()};
+    BootInput input{readGamepad(), takeKeyboard(), contact_};
+    const auto released = [](const auto& device, uint16_t& previous) {
+        const uint16_t held = device.connected ? device.keys.held : 0;
+        const uint16_t up = device.connected ? (previous | device.keys.pressed) & ~held : 0;
+        previous = held;
+        return up;
+    };
+    input.keyboardReleased = released(input.keyboard, previousKeyboard_);
+    input.gamepadReleased = released(input.gamepad, previousGamepad_);
     if (!touch_ || now < nextTouchPoll_) return input;
     nextTouchPoll_ = now + 25'000;
     if (esp_lcd_touch_read_data(touch_) != ESP_OK) return input;
     esp_lcd_touch_point_data_t point{};
     uint8_t count = 0;
     if (esp_lcd_touch_get_data(touch_, &point, &count, 1) != ESP_OK) return input;
-    if (count && !touched_ && point.x < screenHeight && point.y < screenWidth) {
-        input.x = displayRotation == 180 ? screenWidth - 1 - point.y : point.y;
-        input.y = displayRotation == 180 ? point.x : screenHeight - 1 - point.x;
+    if (count) {
+        const bool valid = point.x < screenHeight && point.y < screenWidth;
+        const int x = !valid ? -1 : displayRotation == 180 ? screenWidth - 1 - point.y : point.y;
+        const int y = !valid ? -1 : displayRotation == 180 ? point.x : screenHeight - 1 - point.x;
+        if (!contact_.held) contact_ = {x, y, x, y, now, true};
+        contact_.x = x;
+        contact_.y = y;
+        input.touch = contact_;
+    } else if (contact_.held) {
+        input.touch.held = false;
+        input.touch.released = true;
+        contact_ = {};
     }
-    touched_ = count != 0;
     return input;
 }
 
@@ -265,9 +323,7 @@ SoftDipSettings loadSoftDip()
 esp_err_t presentBootPress(Display& display, BootCue cue)
 {
     playBootCue(cue);
-    const auto result = display.present();
-    if (result == ESP_OK) vTaskDelay(pdMS_TO_TICKS(60));
-    return result;
+    return display.present();
 }
 
 void drawSoftDipButton(Canvas& canvas, bool pressed)
@@ -278,8 +334,14 @@ void drawSoftDipButton(Canvas& canvas, bool pressed)
 
 bool wantsSoftDip(const BootInput& input)
 {
-    return (input.keyboard.keys.pressed & RotateClockwise) || (input.gamepad.keys.pressed & Select) ||
-           softDipButton.tapped(input);
+    return (input.keyboardReleased & RotateClockwise) || (input.gamepadReleased & Select) ||
+           softDipButton.clicked(input);
+}
+
+bool softDipPressed(const BootInput& input)
+{
+    return (input.keyboard.keys.held & RotateClockwise) || (input.gamepad.keys.held & Select) ||
+           (input.touch.held && softDipButton.hasTouch(input.touch));
 }
 
 void drawContinueButton(Canvas& canvas, bool pressed)
@@ -289,8 +351,14 @@ void drawContinueButton(Canvas& canvas, bool pressed)
 
 bool wantsContinue(const BootInput& input)
 {
-    return (input.keyboard.keys.pressed & ~RotateClockwise) || (input.gamepad.keys.pressed & ~Select) ||
-           continueButton.tapped(input);
+    return (input.keyboardReleased & ~RotateClockwise) || (input.gamepadReleased & ~Select) ||
+           continueButton.clicked(input);
+}
+
+bool continuePressed(const BootInput& input)
+{
+    return (input.keyboard.keys.held & ~RotateClockwise) || (input.gamepad.keys.held & ~Select) ||
+           (input.touch.held && continueButton.hasTouch(input.touch));
 }
 
 esp_err_t openSoftDip(Display& display, BootControls& controls, SoftDipSettings& settings)
@@ -303,7 +371,11 @@ esp_err_t openSoftDip(Display& display, BootControls& controls, SoftDipSettings&
     bool redraw = true;
     int heldDirection = 0;
     int64_t repeatAt = 0;
+    int64_t touchStartedAt = 0;
+    int64_t touchRepeatAt = 0;
+    bool touchRepeated = false;
     ButtonPress buttonPress;
+    ButtonPress displayedPress;
     int64_t pressedUntil = 0;
     const auto showAction = [&](Setting action, BootCue cue) {
         drawMenu(display, draft, action, saveFailed, {action});
@@ -312,25 +384,31 @@ esp_err_t openSoftDip(Display& display, BootControls& controls, SoftDipSettings&
     ESP_LOGI(tag, "Soft DIP opened");
     for (;;) {
         const auto now = esp_timer_get_time();
+        const auto input = controls.poll(now);
+        const auto touched = touchedButton(input.touch);
         if (buttonPress.row >= 0 && now >= pressedUntil) {
             buttonPress = {};
-            redraw = true;
         }
+        ButtonPress visiblePress = buttonPress;
+        if (input.touch.held) visiblePress = touched;
+        else if (input.cancelHeld()) visiblePress = {Cancel};
+        else if (input.confirmHeld()) visiblePress = {focus};
+        redraw = redraw || visiblePress != displayedPress;
         if (redraw) {
-            drawMenu(display, draft, focus, saveFailed, buttonPress);
+            drawMenu(display, draft, focus, saveFailed, visiblePress);
             const auto result = display.present();
             if (result != ESP_OK) return result;
+            displayedPress = visiblePress;
             redraw = false;
         }
 
-        const auto input = controls.poll(now);
         const unsigned pressed = input.keyboard.keys.pressed | input.gamepad.keys.pressed;
         const unsigned held = input.keyboard.keys.held | input.gamepad.keys.held;
         const int oldFocus = focus;
         const uint32_t oldDraft = encode(draft);
-        if (input.cancel() || cancelButton.tapped(input) || (focus == Cancel && input.confirm()))
+        if (input.cancel() || cancelButton.clicked(input) || (focus == Cancel && input.confirm()))
             return showAction(Cancel, BootCue::Back);
-        if (testButton.tapped(input) || (focus == Test && input.confirm())) {
+        if (testButton.clicked(input) || (focus == Test && input.confirm())) {
             auto result = showAction(Test, BootCue::Confirm);
             if (result != ESP_OK) return result;
             result = buttonTest(display, controls);
@@ -339,7 +417,7 @@ esp_err_t openSoftDip(Display& display, BootControls& controls, SoftDipSettings&
             redraw = true;
             continue;
         }
-        if (saveButton.tapped(input) || (focus == Save && input.confirm())) {
+        if (saveButton.clicked(input) || (focus == Save && input.confirm())) {
             const auto shown = showAction(Save, BootCue::Confirm);
             if (shown != ESP_OK) return shown;
             const auto result = oldDraft == encode(settings) ? ESP_OK : saveSoftDip(oldDraft);
@@ -358,22 +436,32 @@ esp_err_t openSoftDip(Display& display, BootControls& controls, SoftDipSettings&
         }
 
         focus = std::clamp(focus + !!(pressed & Down) - !!(pressed & Up), int{DemoDelay}, int{Cancel});
-        for (int row = DemoDelay; row < Test; ++row) {
-            if (valueButton(row).tapped(input) ||
-                (row <= DemoSound && (minusButton(row).tapped(input) || plusButton(row).tapped(input))))
-                focus = row;
+        if (input.touch.held && input.touch.startedAt != touchStartedAt) {
+            touchStartedAt = input.touch.startedAt;
+            touchRepeatAt = touchStartedAt + repeatDelayUs;
+            touchRepeated = false;
         }
+        const bool adjustHeld = input.touch.held && touched.direction && now >= touchRepeatAt;
+        const bool touchedSetting = input.touch.released && touched.row >= DemoDelay && touched.row < Test;
+        if (adjustHeld || touchedSetting) focus = touched.row;
+
         const int direction = !!(held & Right) - !!(held & Left);
         int step = !!(pressed & Right) - !!(pressed & Left);
         if (focus != oldFocus || heldDirection != direction) {
             heldDirection = direction;
-            repeatAt = now + 350'000;
+            repeatAt = now + repeatDelayUs;
         } else if (focus <= DemoSound && direction && now >= repeatAt) {
             step = direction;
-            repeatAt = now + 75'000;
+            repeatAt = now + repeatIntervalUs;
         }
-        if (focus <= DemoSound) step += plusButton(focus).tapped(input) - minusButton(focus).tapped(input);
-        const bool toggle = input.confirm() || (focus < Test && valueButton(focus).tapped(input));
+        if (adjustHeld) {
+            step += touched.direction;
+            touchRepeatAt = now + repeatIntervalUs;
+            touchRepeated = true;
+        } else if (touchedSetting && !touchRepeated) {
+            step += touched.direction;
+        }
+        const bool toggle = input.confirm() || (touchedSetting && !touched.direction);
         switch (focus) {
         case DemoDelay: adjustNumber(draft.demoDelaySeconds, lastDelay, step, SoftDipSettings::maxDelaySeconds, toggle); break;
         case DemoSound: adjustNumber(draft.demoSoundLevel, lastVolume, step, maximumSettingLevel, toggle); break;
