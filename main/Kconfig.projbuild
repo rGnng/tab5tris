@@ -30,18 +30,18 @@ menu "Tab5tris"
     endchoice
 
     config TAB5TRIS_DEBUG_FPS
-        bool "Enable FPS overlay by default and profile raster stages"
+        bool "Profile raster stages"
         default n
         help
-            Default to showing the live display FPS overlay and report raster
-            stage timings on missed scans. Soft DIP can toggle the overlay.
+            Log raster stage timings on missed scans. The FPS overlay can be
+            toggled in the Tab5 settings.
 
     config TAB5TRIS_USB_FULL_LOW_SPEED
         bool "Default USB-A to full/low-speed compatibility mode"
         default y
         help
             Some keyboards fail enumeration when the Tab5 uses its default
-            high-speed host mode. Soft DIP can choose the USB mode for the next
+            high-speed host mode. Tab5 settings can choose the USB mode for the next
             boot.
 
 endmenu

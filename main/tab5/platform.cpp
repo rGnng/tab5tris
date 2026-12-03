@@ -46,10 +46,12 @@ bool storage;
 int64_t startTime;
 int64_t frameNumber;
 esp_timer_handle_t tickTimer;
-int brightness = 60;
+constexpr int defaultBrightness = 11;
+constexpr int defaultVolume = 22;
+int brightness = defaultBrightness;
 int gamepadRate = -1;
 int gamepadBattery = -1;
-std::atomic<int> speakerVolume{70};
+std::atomic<int> speakerVolume{defaultVolume};
 bool dotFont = true;
 uint32_t savedPreferences;
 constexpr const char* preferencesNamespace = "apotris_tab5";
@@ -903,13 +905,13 @@ void tab5SetDotFont(bool enabled)
     loadTiles(2, 1, tab5FontTiles(), font1tiles_bin_size / 32);
 }
 
-void tab5SavePreferences()
+bool tab5SavePreferences()
 {
     const auto deviceResult = tab5tris::saveTab5Settings(deviceSettings);
     if (deviceResult != ESP_OK)
         ESP_LOGW("apotris", "Couldn't save device settings: %s", esp_err_to_name(deviceResult));
     const uint32_t packed = packPreferences();
-    if (packed == savedPreferences) return;
+    if (packed == savedPreferences) return deviceResult == ESP_OK;
     nvs_handle_t prefs;
     auto err = nvs_open(preferencesNamespace, NVS_READWRITE, &prefs);
     if (err == ESP_OK) {
@@ -919,6 +921,16 @@ void tab5SavePreferences()
     }
     if (err == ESP_OK) savedPreferences = packed;
     else ESP_LOGW("apotris", "Couldn't save Tab5 settings: %s", esp_err_to_name(err));
+    return deviceResult == ESP_OK && err == ESP_OK;
+}
+
+bool tab5RestoreDefaultPreferences()
+{
+    if (!tab5ApplySettings(tab5tris::Tab5Settings{})) return false;
+    tab5SetBrightness(defaultBrightness);
+    tab5SetVolume(defaultVolume);
+    tab5SetDotFont(true);
+    return tab5SavePreferences() && brightness == defaultBrightness;
 }
 
 const tab5tris::Tab5Settings& tab5Settings() { return deviceSettings; }

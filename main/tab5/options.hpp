@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 
+#include "game_settings.hpp"
 #include "levels.hpp"
 #include "scene.hpp"
 
@@ -162,3 +163,61 @@ private:
     int rate_ = -1;
     int battery_ = -1;
 };
+
+class SettingsDefaultsScene : public SimpleListScene {
+public:
+    std::string name() override { return "Defaults"; }
+    std::list<std::string> getOptionList() override {
+        return {"Tab5tris Default", "Apotris Default"};
+    }
+    std::function<Scene*()> previousScene() override { return [] { return new SettingsScene(); }; }
+    bool control() override;
+};
+
+class ConfirmDefaultsScene : public SimpleListScene {
+public:
+    explicit ConfirmDefaultsScene(bool tab5Preset) : tab5Preset_(tab5Preset) {}
+
+    std::string name() override { return tab5Preset_ ? "Tab5tris" : "Apotris"; }
+    std::list<std::string> getOptionList() override { return {"Cancel", "Apply"}; }
+    std::function<Scene*()> previousScene() override { return [] { return new SettingsDefaultsScene(); }; }
+
+    bool control() override {
+        const auto& keys = savefile->settings.menuKeys;
+        if (!key_hit(keys.confirm)) return SimpleListScene::control();
+        if (selection == 0) {
+            sfx(SFX_MENUCANCEL);
+            changeScene(previousScene(), Transitions::FADE);
+            return true;
+        }
+
+        if (!tab5tris::saveDefaultPreset(*savefile, tab5Preset_)) {
+            aprint("Could not save", 8, 12);
+            return true;
+        }
+        menuKeys = savefile->settings.menuKeys;
+        setPreviousSettings(savefile->settings);
+        if (tab5Preset_ && !tab5RestoreDefaultPreferences()) {
+            aprint("Could not save device", 4, 12);
+            return true;
+        }
+
+        sfx(SFX_MENUCONFIRM);
+        previousElement = "Defaults";
+        changeScene([] { return new SettingsScene(); }, Transitions::FADE);
+        return true;
+    }
+
+private:
+    bool tab5Preset_;
+};
+
+inline bool SettingsDefaultsScene::control()
+{
+    if (!key_hit(savefile->settings.menuKeys.confirm)) return SimpleListScene::control();
+    sfx(SFX_MENUCONFIRM);
+    const bool tab5Preset = selection == 0;
+    previousElement = "";
+    changeScene([tab5Preset] { return new ConfirmDefaultsScene(tab5Preset); }, Transitions::FADE);
+    return true;
+}

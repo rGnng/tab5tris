@@ -26,6 +26,41 @@ struct GameSettings {
 static_assert(std::is_trivially_copyable_v<GameSettings>);
 }
 
+void applyTab5GameDefaults(Settings& settings)
+{
+    settings.announcer = false;
+    settings.effects = 0;
+    settings.volume = 0;
+    settings.edges = false;
+    settings.skin = 8;
+    settings.palette = 7;
+    settings.shadow = 0;
+    settings.shakeAmount = 0;
+    settings.colors = 0;
+    settings.clearEffect = 3;
+    settings.backgroundGradient = 0x2d6b;
+    settings.frameBackground = 2;
+    settings.backgroundType = 0;
+    settings.screenShakeType = 0;
+    settings.clearDirection = 1;
+    settings.peek = false;
+    settings.interruptCountdown = true;
+    settings.clearText = 1;
+    settings.smoothGravity = false;
+    settings.profiles[0].backgroundGradient = 683885926;
+    settings.profiles[0].smoothGravity = true;
+}
+
+bool saveDefaultPreset(Save& save, bool tab5Preset)
+{
+    const auto previous = save.settings;
+    save.settings = upstreamGameDefaults();
+    if (tab5Preset) applyTab5GameDefaults(save.settings);
+    if (saveGameSettings(save)) return true;
+    save.settings = previous;
+    return false;
+}
+
 void loadGameSettings(Save& save, bool importLegacy)
 {
     GameSettings record{};

@@ -121,6 +121,7 @@ bool selectedScreen()
     if (target == "Color Editor") return dynamic_cast<ColorSelectorScene*>(scene);
     if (target == "Credits") return dynamic_cast<CreditsScene*>(scene);
     if (target == "Tab5") return dynamic_cast<Tab5OptionsScene*>(scene);
+    if (target == "Defaults") return dynamic_cast<SettingsDefaultsScene*>(scene);
     if (target == "Graphics") return dynamic_cast<GraphicsScene*>(scene);
     if (target == "Audio") return dynamic_cast<AudioOptionScene*>(scene);
     if (target == "Controls") return dynamic_cast<ControlOptionScene*>(scene);
@@ -186,13 +187,13 @@ uint32_t scriptedKeys()
         if (menu->selection == 0) return brightness == 60 ? KEY_RIGHT : KEY_DOWN;
         if (menu->selection == 1) return volume == 70 ? KEY_RIGHT : KEY_DOWN;
         if (menu->selection == 2) return dotFont ? KEY_RIGHT : KEY_DOWN;
-        if (menu->selection == 3) return deviceSettings.demoDelaySeconds == 10 ? KEY_RIGHT : KEY_DOWN;
+        if (menu->selection == 3) return deviceSettings.demoDelaySeconds == tab5tris::Tab5Settings::defaultDelaySeconds ? KEY_RIGHT : KEY_DOWN;
         if (menu->selection == 4) return deviceSettings.demoSoundLevel == 0 ? KEY_RIGHT : KEY_DOWN;
         if (menu->selection == 5) return deviceSettings.rotateDisplay ? KEY_LEFT : KEY_DOWN;
         if (menu->selection == 6) return deviceSettings.usbCompatibility ? KEY_LEFT : KEY_DOWN;
-        if (menu->selection == 7) return deviceSettings.showFps ? KEY_DOWN : KEY_CONFIRM;
+        if (menu->selection == 7) return deviceSettings.showFps ? KEY_LEFT : KEY_DOWN;
         if (menu->selection == 8) return deviceSettings.chargeEnabled ? KEY_LEFT : KEY_DOWN;
-        if (menu->selection == 9) return deviceSettings.skipHighScoreName ? KEY_DOWN : KEY_RIGHT;
+        if (menu->selection == 9) return deviceSettings.skipHighScoreName ? KEY_LEFT : KEY_DOWN;
         if (!buttonTestRuns) return KEY_CONFIRM;
         leavingOptions = true;
         return KEY_B;
@@ -362,6 +363,32 @@ void checkFrame()
         }
         return;
     }
+    if (test == "settings_presets") {
+        if (frame != 8) return;
+        expect(savefile->settings.skin == 8 && savefile->settings.palette == 7 &&
+               !savefile->settings.smoothGravity, "new profiles use the captured Tab5tris preset");
+        savefile->stats.gamesCompleted = 42;
+        savefile->boards.marathon[0].entries[0].value = 777;
+        savefile->customPalettes[0][0][0] = 0x001f;
+        savefile->customSkins[0].board.data[0] = 0x12121212;
+        expect(tab5tris::saveDefaultPreset(*savefile, false), "Apotris preset saves to NVS");
+        expect(savefile->settings.skin == 12 && savefile->settings.palette == 5 &&
+               savefile->settings.smoothGravity && savefile->settings.volume == 10,
+               "Apotris preset uses upstream defaults");
+        expect(tab5tris::saveDefaultPreset(*savefile, true), "Tab5tris preset saves to NVS");
+        expect(savefile->stats.gamesCompleted == 42 && savefile->boards.marathon[0].entries[0].value == 777,
+               "both presets preserve scores and statistics");
+        Save restored{};
+        tab5tris::loadGameSettings(restored, false);
+        expect(restored.settings.skin == 8 && restored.settings.palette == 7 &&
+               !restored.settings.smoothGravity && restored.settings.volume == 0,
+               "Tab5tris preset survives reload");
+        expect(savefile->customPalettes[0][0][0] == 0x001f &&
+               savefile->customSkins[0].board.data[0] == 0x12121212,
+               "both presets preserve custom assets");
+        passed = true;
+        return;
+    }
     if (test == "settings_nvs") {
         if (frame == 8)
             expect(settingsBlob.empty() && savefile->settings.das == 11, "defaults load without microSD or NVS");
@@ -448,14 +475,14 @@ void checkFrame()
     if (test == "attract") {
         if (frame == 220) {
             expect(dynamic_cast<MainMenuScene*>(scene) && !demo, "menu stays active before the demo delay");
-            expect(videoHash() == 0x26671adb64347fe7ull, "main menu RGB565 regression");
+            expect(videoHash() == 0x977742fa7adb5d73ull, "main menu RGB565 regression");
         }
         if (frame == 1500)
-            expect(demo && videoHash() == 0x16f5f894c41c1089ull, "idle demo RGB565 regression");
+            expect(demo && videoHash() == 0x37265004f869436eull, "idle demo RGB565 regression");
         if (frame == 1610)
-            expect(videoHash() == 0x7e6e59d1cb5d6d08ull, "Zone mosaic RGB565 regression");
+            expect(videoHash() == 0xa0bc12ee44425ff7ull, "Zone mosaic RGB565 regression");
         if (frame == 2232)
-            expect(videoHash() == 0x28f885c163d7e54aull, "second Zone mosaic RGB565 regression");
+            expect(videoHash() == 0x783f405c1488a3a0ull, "second Zone mosaic RGB565 regression");
         if (frame > 2300 && dynamic_cast<MainMenuScene*>(scene)) {
             expect(!demo, "input exits the demo to the menu");
             passed = true;
@@ -528,12 +555,12 @@ void checkFrame()
             expect(value("Controller battery") == "75%",
                    "Settings labels and shows controller battery");
             if (buttonTestRuns) {
-                expect(value("Demo Mode") == "11 s" && value("Demo Sound") == "1",
+                expect(value("Demo Mode") == "66 s" && value("Demo Sound") == "1",
                        "Settings displays demo delay and sound level");
                 expect(value("Screen Rotation") == "0 deg" && value("USB (Next Boot)") == "High Speed",
                        "Settings displays rotation and next-boot USB selection");
-                expect(value("FPS Display") == "On" && value("Battery Charging") == "Off" &&
-                           value("Skip High Score Name") == "On",
+                expect(value("FPS Display") == "Off" && value("Battery Charging") == "Off" &&
+                           value("Skip High Score Name") == "Off",
                        "Settings displays the updated switches");
             }
         }
@@ -618,7 +645,8 @@ void tab5SetVolume(int level) { volume = level; }
 bool tab5DotFont() { return dotFont; }
 const u8* tab5FontTiles() { return dotFont ? tab5_dot_font_bin : font1tiles_bin; }
 void tab5SetDotFont(bool enabled) { dotFont = enabled; loadTiles(2, 1, tab5FontTiles(), font1tiles_bin_size / 32); }
-void tab5SavePreferences() { ++savedPreferences; }
+bool tab5SavePreferences() { ++savedPreferences; return true; }
+bool tab5RestoreDefaultPreferences() { return true; }
 const tab5tris::Tab5Settings& tab5Settings() { return deviceSettings; }
 bool tab5ApplySettings(const tab5tris::Tab5Settings& settings) { deviceSettings = settings; return true; }
 void tab5ButtonTest() { ++buttonTestRuns; }

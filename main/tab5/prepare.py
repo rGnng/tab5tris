@@ -753,11 +753,31 @@ game = replace_once(game, """
 write("game.cpp", game.replace("new TitleScene()", "new MainMenuScene()"))
 
 saving = (upstream / "source/saving.cpp").read_text()
-saving = '#include "game_settings.hpp"\n' + saving
+saving = '#include <memory>\n#include "game_settings.hpp"\n' + saving
 saving = replace_once(saving, "    savefile = new Save();\n    loadSavefile();",
                       "    loadSavefile();\n    const auto legacyTag = savefile->newGame;")
 saving = replace_once(saving, "        savefile = new Save();\n\n        setDefaults(savefile, 0);",
                       "        delete savefile;\n        savefile = new Save();\n\n        setDefaults(savefile, 0);")
+saving = replace_once(saving, "        resetSkins(savefile);\n\n        savefile->newGame",
+                      "        resetSkins(savefile);\n"
+                      "        tab5tris::applyTab5GameDefaults(savefile->settings);\n\n"
+                      "        savefile->newGame")
+# Upstream conversion uses the active save even when given another Save.
+# Make the default initializer work on a scratch save so a preset can't touch scores.
+a = saving.index("void setDefaults(Save* save, int depth) {")
+b = saving.index("bool compareVersion", a)
+defaults = saving[a:b].replace("savefile->", "save->").replace("convertScores(savefile)", "convertScores(save)")
+defaults = replace_once(defaults, "            loadPalette(i + 16, 0, palette, 3);",
+                        "            if (save == savefile) loadPalette(i + 16, 0, palette, 3);")
+saving = saving[:a] + defaults + """Settings upstreamGameDefaults() {
+    auto scratch = std::make_unique<Save>();
+    setDefaults(scratch.get(), 0);
+    scratch->settings.keys = getDefaultGameKeys();
+    scratch->settings.menuKeys = getDefaultMenuKeys();
+    return scratch->settings;
+}
+
+""" + saving[b:]
 saving = replace_once(saving, "    saveSavefile();\n}",
                       "    tab5tris::loadGameSettings(*savefile, legacyTag >= 0x4b && legacyTag <= SAVE_TAG);\n"
                       "    saveSavefile();\n}")
@@ -939,6 +959,10 @@ menu = (upstream / "source/menuSystem.cpp").read_text()
 menu = replace_once(menu, '#include "sceneWindow.hpp"', '#include "sceneWindow.hpp"\n#include "options.hpp"')
 menu = replace_once(menu, 'str == "Video"', 'str == "Tab5"')
 menu = replace_once(menu, 'new WindowOptionScene();', 'new Tab5OptionsScene();')
+menu = replace_once(menu, '    } else if (str == "Saving") {',
+                    '    } else if (str == "Defaults") {\n'
+                    '        changeScene([] { return new SettingsDefaultsScene(); }, Transitions::FADE);\n'
+                    '    } else if (str == "Saving") {')
 menu = replace_once(menu, '    } else if (str == "Links") {\n'
                     '        changeScene([]() { return new LinksScene(); }, Transitions::FADE);\n', '')
 a = menu.index('    } else if (str == "Website") {')
@@ -952,7 +976,8 @@ color_editor = (upstream / "include/sceneColorEditor.hpp").read_text()
 write("sceneColorEditor.hpp", replace_once(color_editor, "new TitleScene()", "new MainMenuScene()"))
 
 scene = (upstream / "include/scene.hpp").read_text()
-scene = replace_once(scene, 'result.push_front("Video");', 'result.push_front("Tab5");')
+scene = replace_once(scene, 'result.push_front("Video");',
+                     'result.push_front("Tab5");\n        result.push_back("Defaults");')
 a = scene.index('class LinksScene')
 b = scene.index('#endif', a)
 scene = scene[:a] + scene[b:]

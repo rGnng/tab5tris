@@ -50,9 +50,9 @@ int main()
 {
     using namespace tab5tris;
     const auto defaults = loadTab5Settings();
-    assert(defaults.demoDelaySeconds == 10 && defaults.demoSoundLevel == 0);
+    assert(defaults.demoDelaySeconds == 65 && defaults.demoSoundLevel == 0);
     assert(defaults.rotateDisplay && defaults.usbCompatibility && defaults.chargeEnabled);
-    assert(!defaults.showFps && !defaults.skipHighScoreName);
+    assert(defaults.showFps && defaults.skipHighScoreName);
 
     // Old record with automatic startup disabled and a percentage-based demo volume.
     exists = true;

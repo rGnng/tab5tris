@@ -7,7 +7,7 @@
 namespace tab5tris {
 
 struct Tab5Settings {
-    static constexpr int defaultDelaySeconds = 10;
+    static constexpr int defaultDelaySeconds = 65;
     static constexpr int maxDelaySeconds = 999;
 
     int demoDelaySeconds = defaultDelaySeconds;
@@ -22,13 +22,9 @@ struct Tab5Settings {
 #else
     bool usbCompatibility = false;
 #endif
-#ifdef CONFIG_TAB5TRIS_DEBUG_FPS
     bool showFps = true;
-#else
-    bool showFps = false;
-#endif
     bool chargeEnabled = true;
-    bool skipHighScoreName = false;
+    bool skipHighScoreName = true;
 };
 
 Tab5Settings loadTab5Settings();
