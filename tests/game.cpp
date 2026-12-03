@@ -562,8 +562,10 @@ void checkFrame()
             };
             expect(value("Controller Rate") == "125 Hz",
                    "Settings labels the controller report rate");
-            expect(value("Controller battery") == "75%",
-                   "Settings labels and shows controller battery");
+            const auto gauge = value("Controller battery");
+            expect(gauge == std::string(3, tab5tris::filledBatterySegment) + tab5tris::emptyBatterySegment &&
+                       getVariableWidth(gauge) == 28,
+                   "Settings shows three filled controller battery segments and one empty segment");
             if (buttonTestRuns) {
                 expect(value("Demo Mode") == "66 s" && value("Demo Sound") == "1",
                        "Settings displays demo delay and sound level");

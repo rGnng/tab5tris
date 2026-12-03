@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 
+#include "controller_battery.hpp"
 #include "game_settings.hpp"
 #include "levels.hpp"
 #include "scene.hpp"
@@ -110,8 +111,15 @@ public:
     bool isSelectable() override { return false; }
 
     std::string getCurrentOption() override {
-        const int reading = battery_ ? tab5GamepadBattery() : tab5GamepadRate();
-        return reading < 0 ? "N/A" : std::to_string(reading) + (battery_ ? "%" : " Hz");
+        if (!battery_) {
+            const int rate = tab5GamepadRate();
+            return rate < 0 ? "N/A" : std::to_string(rate) + " Hz";
+        }
+        using namespace tab5tris;
+        const int bars = controllerBatteryBars(tab5GamepadBattery());
+        if (bars < 0) return "N/A";
+        return std::string(bars, filledBatterySegment) +
+               std::string(controllerBatterySegments - bars, emptyBatterySegment);
     }
 
 private:
@@ -149,7 +157,7 @@ public:
     void update() override {
         OptionListScene::update();
         const int rate = tab5GamepadRate();
-        const int battery = tab5GamepadBattery();
+        const int battery = tab5tris::controllerBatteryBars(tab5GamepadBattery());
         if (rate != rate_ || battery != battery_) {
             rate_ = rate;
             battery_ = battery;

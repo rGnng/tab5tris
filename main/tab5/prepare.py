@@ -577,6 +577,33 @@ b = text.index("const u16 font3x5", a)
 dot_widths = "static constexpr u8 tab5DotWidths[97][2] = {" + ",".join(widths[:97]) + "};\n"
 text = text[:b] + dot_widths + text[b:]
 text = re.sub(r"fontWidths\[(character|str\[i\] - 32)\]", r"(tab5DotFont() ? tab5DotWidths : fontWidths)[\1]", text)
+text = '#include "controller_battery.hpp"\n' + text
+text = replace_once(text, "int getVariableWidth(std::string str) {", """static constexpr int batterySegmentAdvance = 7;
+static constexpr u32 filledBatteryRows[]{0, 0x222222, 0x222222, 0x222222, 0x222222, 0x222222, 0x222222, 0};
+static constexpr u32 emptyBatteryRows[]{0, 0x222222, 0x200002, 0x200002, 0x200002, 0x200002, 0x222222, 0};
+
+static bool isBatterySegment(char glyph) {
+    return glyph == tab5tris::filledBatterySegment || glyph == tab5tris::emptyBatterySegment;
+}
+
+int getVariableWidth(std::string str) {""")
+text = replace_once(text, "        if (str[i] - 32) {", """        if (isBatterySegment(str[i])) {
+            widthCount += batterySegmentAdvance;
+        } else if (str[i] - 32) {""")
+a = text.index("IWRAM_CODE void naprintSpriteOffset(")
+sprite_text = text[a:]
+sprite_text = replace_once(sprite_text, "        const int character = str[i] - 32;",
+                           "        const bool segment = isBatterySegment(str[i]);\n        const int character = str[i] - 32;")
+sprite_text = replace_once(sprite_text, """        TILE* src = (TILE*)&tab5FontTiles()[(character - 1) * 32];
+        const int start = (tab5DotFont() ? tab5DotWidths : fontWidths)[character][0];""", """        const auto* rows = segment
+            ? (str[i] == tab5tris::filledBatterySegment ? filledBatteryRows : emptyBatteryRows)
+            : reinterpret_cast<const TILE*>(&tab5FontTiles()[(character - 1) * 32])->data;
+        const int start = segment ? 0 : (tab5DotFont() ? tab5DotWidths : fontWidths)[character][0];""")
+sprite_text = replace_once(sprite_text, "            const int row = src->data[py];",
+                           "            const uint32_t row = rows[py];")
+sprite_text = replace_once(sprite_text, "        cursor += (tab5DotFont() ? tab5DotWidths : fontWidths)[character][1] + fontGap;",
+                           "        cursor += segment ? batterySegmentAdvance : (tab5DotFont() ? tab5DotWidths : fontWidths)[character][1] + fontGap;")
+text = text[:a] + sprite_text
 write("text.cpp", text)
 
 entry = (upstream / "source/main.cpp").read_text()

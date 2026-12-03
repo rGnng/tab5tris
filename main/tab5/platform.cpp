@@ -19,6 +19,7 @@
 #include "battery.hpp"
 #include "board_power.hpp"
 #include "button_test.hpp"
+#include "controller_battery.hpp"
 #include "display.hpp"
 #include "status_icons.hpp"
 #include "text.h"
@@ -65,21 +66,25 @@ constexpr int statusLeft = 16;
 constexpr int iconPitch = 3;
 constexpr int iconWidth = 16 * iconPitch;
 constexpr int iconGap = 8;
+constexpr int gaugeSegmentWidth = 9;
+constexpr int gaugeGap = 3;
+constexpr int gaugeWidth = tab5tris::controllerBatterySegments * (gaugeSegmentWidth + gaugeGap) - gaugeGap;
+constexpr int gaugeHeight = 16;
+constexpr int gaugePadding = 4;
 constexpr int hudFontScale = 2;
 constexpr int hudGlyphWidth = 8 * hudFontScale;
 constexpr int batteryWidth = iconWidth + iconGap + 4 * hudGlyphWidth + iconGap;
-constexpr int statusWidth = batteryWidth + 2 * (iconWidth + iconGap) + 4 * hudGlyphWidth;
+constexpr int statusWidth = batteryWidth + 2 * (iconWidth + iconGap) + gaugeWidth + 2 * gaugePadding;
 constexpr int fpsRight = tab5tris::screenWidth - 16;
 constexpr int fpsWidth = 16 * hudGlyphWidth;
 constexpr int fpsLeft = fpsRight - fpsWidth;
 constexpr int lowBatteryPercent = 20;
-constexpr int lowControllerBatteryPercent = 25;
 constexpr int64_t alertHalfPeriodUs = 500'000;
 struct HudStatus {
     tab5tris::BatteryReading battery;
     tab5tris::UsbInputPresence usb;
     const u8* font = nullptr;
-    int controllerBattery = -1;
+    int controllerBars = -1;
     bool batteryWarning = false;
     bool controllerLow = false;
     bool showInputWarning = false;
@@ -508,7 +513,7 @@ bool sameStatus(const HudStatus& a, const HudStatus& b)
 {
     return a.battery.percent == b.battery.percent && a.battery.state == b.battery.state &&
            a.usb.keyboard == b.usb.keyboard && a.usb.gamepad == b.usb.gamepad &&
-           a.controllerBattery == b.controllerBattery && a.batteryWarning == b.batteryWarning &&
+           a.controllerBars == b.controllerBars && a.batteryWarning == b.batteryWarning &&
            a.controllerLow == b.controllerLow &&
            a.showInputWarning == b.showInputWarning && a.font == b.font;
 }
@@ -540,8 +545,9 @@ bool sampleDeviceStatus(bool activePlay, bool attractMode, int controllerPercent
     const bool inputMissing = !activePlay && !hud.usb.keyboard && !hud.usb.gamepad;
     const bool batteryLow = battery.percent >= 0 && battery.percent <= lowBatteryPercent;
     const bool batteryAlert = batteryLow && battery.state != tab5tris::BatteryState::Charging;
+    const int controllerBars = tab5tris::controllerBatteryBars(controllerPercent);
     const bool controllerAlert = (activePlay || hud.usb.gamepad) &&
-                                 controllerPercent >= 0 && controllerPercent <= lowControllerBatteryPercent;
+                                 controllerBars >= 0 && controllerBars <= 1;
     // Existing alerts set the phase for any new alert that appears.
     static int64_t alertsSince = 0;
     const bool anyAlert = attractMode || batteryAlert || controllerAlert || inputMissing;
@@ -554,7 +560,7 @@ bool sampleDeviceStatus(bool activePlay, bool attractMode, int controllerPercent
     hud.batteryWarning = batteryAlert && flashOn;
     hud.showInputWarning = inputMissing && flashOn;
     hud.controllerLow = controllerAlert && flashOn;
-    hud.controllerBattery = hud.usb.gamepad || hud.controllerLow ? controllerPercent : -1;
+    hud.controllerBars = hud.usb.gamepad || hud.controllerLow ? controllerBars : -1;
     hud.font = tab5FontTiles();
     return flashOn;
 }
@@ -738,6 +744,17 @@ void drawBattery(tab5tris::Canvas& canvas)
     hudText(canvas, statusLeft + iconWidth + iconGap, percent, hud.batteryWarning ? hudWarning : hudInk);
 }
 
+void drawControllerBattery(tab5tris::Canvas& canvas, int left, int bars, tab5tris::Pixel color)
+{
+    const int top = hudTop + (iconWidth - gaugeHeight) / 2;
+    for (int i = 0; i < tab5tris::controllerBatterySegments; ++i) {
+        canvas.rect(left, top, gaugeSegmentWidth, gaugeHeight, color);
+        if (i >= bars)
+            canvas.rect(left + 2, top + 2, gaugeSegmentWidth - 4, gaugeHeight - 4, hudShadow);
+        left += gaugeSegmentWidth + gaugeGap;
+    }
+}
+
 bool drawStatusOverlay(int first, int end, const HudStatus& previous)
 {
     if (!showStatus(hud) || (sameStatus(hud, previous) && !dirtyAt(first, end, statusLeft, statusWidth)))
@@ -759,18 +776,14 @@ bool drawStatusOverlay(int first, int end, const HudStatus& previous)
     if (hud.usb.gamepad || hud.controllerLow) {
         const auto color = hud.controllerLow ? hudWarning : hudInk;
         const bool gameplayWarning = hud.controllerLow && !hud.usb.gamepad;
-        char percent[20]{};
-        if (hud.controllerBattery >= 0) {
-            std::snprintf(percent, sizeof(percent), "%s%d%%", gameplayWarning ? "LOW " : "", hud.controllerBattery);
-        }
         if (gameplayWarning) {
-            constexpr int padding = 4;
-            const int width = iconWidth + iconGap + std::strlen(percent) * hudGlyphWidth;
-            canvas.rect(left, hudTop + padding, width + 2 * padding, iconWidth - 2 * padding, hudShadow);
-            left += padding;
+            canvas.rect(left, hudTop + gaugePadding, iconWidth + iconGap + gaugeWidth + 2 * gaugePadding,
+                        iconWidth - 2 * gaugePadding, hudShadow);
+            left += gaugePadding;
         }
         hudIcon(canvas, left, gamepad, color);
-        hudText(canvas, left + iconWidth + iconGap, percent, color);
+        if (hud.controllerBars >= 0)
+            drawControllerBattery(canvas, left + iconWidth + iconGap, hud.controllerBars, color);
     }
     return true;
 }
