@@ -451,7 +451,7 @@ void checkFrame()
             expect(videoHash() == 0x26671adb64347fe7ull, "main menu RGB565 regression");
         }
         if (frame == 1500)
-            expect(demo && videoHash() == 0xf6fab2d2e07513ffull, "idle demo RGB565 regression");
+            expect(demo && videoHash() == 0x16f5f894c41c1089ull, "idle demo RGB565 regression");
         if (frame == 1610)
             expect(videoHash() == 0x7e6e59d1cb5d6d08ull, "Zone mosaic RGB565 regression");
         if (frame == 2232)

@@ -21,6 +21,7 @@
 #include "button_test.hpp"
 #include "display.hpp"
 #include "status_icons.hpp"
+#include "text.h"
 #include "usb_input.hpp"
 #include "usb_gamepad.hpp"
 
@@ -71,12 +72,13 @@ constexpr int fpsWidth = 16 * hudGlyphWidth;
 constexpr int fpsLeft = fpsRight - fpsWidth;
 constexpr int lowBatteryPercent = 20;
 constexpr int lowControllerBatteryPercent = 25;
-constexpr int64_t inputWarningHalfPeriodUs = 500'000;
+constexpr int64_t alertHalfPeriodUs = 500'000;
 struct HudStatus {
     tab5tris::BatteryReading battery;
     tab5tris::UsbInputPresence usb;
     const u8* font = nullptr;
     int controllerBattery = -1;
+    bool batteryWarning = false;
     bool controllerLow = false;
     bool showInputWarning = false;
     int fpsTenths = -1;
@@ -501,7 +503,8 @@ bool sameStatus(const HudStatus& a, const HudStatus& b)
 {
     return a.battery.percent == b.battery.percent && a.battery.state == b.battery.state &&
            a.usb.keyboard == b.usb.keyboard && a.usb.gamepad == b.usb.gamepad &&
-           a.controllerBattery == b.controllerBattery && a.controllerLow == b.controllerLow &&
+           a.controllerBattery == b.controllerBattery && a.batteryWarning == b.batteryWarning &&
+           a.controllerLow == b.controllerLow &&
            a.showInputWarning == b.showInputWarning && a.font == b.font;
 }
 
@@ -525,20 +528,30 @@ void restoreHud(int back, int left, int width)
             dirtyStrips[back][strip / stripsPerBand][column].set(strip % stripsPerBand);
 }
 
-void sampleDeviceStatus(bool activePlay, int controllerPercent, int64_t now)
+bool sampleDeviceStatus(bool activePlay, bool attractMode, int controllerPercent, int64_t now)
 {
     const auto battery = tab5tris::tabletBattery();
-    hud.battery = !activePlay || battery.percent <= lowBatteryPercent ? battery : tab5tris::BatteryReading{};
     hud.usb = activePlay ? tab5tris::UsbInputPresence{} : tab5tris::usbInputPresence();
-    static int64_t inputMissingSince = 0;
     const bool inputMissing = !activePlay && !hud.usb.keyboard && !hud.usb.gamepad;
-    if (!inputMissing) inputMissingSince = 0;
-    else if (inputMissingSince == 0) inputMissingSince = now;
-    hud.showInputWarning = inputMissing &&
-        ((now - inputMissingSince) / inputWarningHalfPeriodUs) % 2 == 0;
-    hud.controllerLow = activePlay && controllerPercent >= 0 && controllerPercent <= lowControllerBatteryPercent;
+    const bool batteryLow = battery.percent >= 0 && battery.percent <= lowBatteryPercent;
+    const bool batteryAlert = batteryLow && battery.state != tab5tris::BatteryState::Charging;
+    const bool controllerAlert = (activePlay || hud.usb.gamepad) &&
+                                 controllerPercent >= 0 && controllerPercent <= lowControllerBatteryPercent;
+    // Existing alerts set the phase for any new alert that appears.
+    static int64_t alertsSince = 0;
+    const bool anyAlert = attractMode || batteryAlert || controllerAlert || inputMissing;
+    if (!anyAlert) alertsSince = 0;
+    else if (alertsSince == 0) alertsSince = now;
+    const bool flashOn = anyAlert && ((now - alertsSince) / alertHalfPeriodUs) % 2 == 0;
+
+    const bool showBattery = !activePlay || (batteryLow && (!batteryAlert || flashOn));
+    hud.battery = showBattery ? battery : tab5tris::BatteryReading{};
+    hud.batteryWarning = batteryAlert && flashOn;
+    hud.showInputWarning = inputMissing && flashOn;
+    hud.controllerLow = controllerAlert && flashOn;
     hud.controllerBattery = hud.usb.gamepad || hud.controllerLow ? controllerPercent : -1;
     hud.font = tab5FontTiles();
+    return flashOn;
 }
 
 void sampleFps(const tab5tris::Scanout& scanout)
@@ -570,9 +583,12 @@ void renderFrame()
     outputTime = 0;
     const bool gameScene = dynamic_cast<GameScene*>(scene) != nullptr;
     const bool activePlay = gameScene && !paused && !demo && !replaying;
+    const bool attractMode = gameScene && demo;
     renderScene = gameScene ? "game" : "menu";
     const auto scanout = display->scanout();
-    sampleDeviceStatus(activePlay, gamepadBattery, renderStarted);
+    const bool flashOn = sampleDeviceStatus(activePlay, attractMode, gamepadBattery, renderStarted);
+    if (attractMode)
+        aprint(flashOn ? "DEMO" : "    ", savefile->settings.aspectRatio == 0 ? 1 : 3, 1);
     sampleFps(scanout);
     const auto back = display->backBufferIndex();
     if (showStatus(drawnHud[back]) && !sameStatus(hud, drawnHud[back]))
@@ -710,11 +726,11 @@ void drawBattery(tab5tris::Canvas& canvas)
     const int level = hud.battery.percent;
     const bool charging = hud.battery.state == BatteryState::Charging;
     const auto& icon = charging ? batteryCharging : level >= 75 ? batteryFull : level >= 25 ? batteryHalf : batteryLow;
-    const auto color = charging ? rgb(135, 240, 188) : level <= lowBatteryPercent ? hudWarning : hudInk;
+    const auto color = charging ? rgb(135, 240, 188) : hud.batteryWarning ? hudWarning : hudInk;
     hudIcon(canvas, statusLeft, icon, color);
     char percent[16];
     std::snprintf(percent, sizeof(percent), "%d%%", level);
-    hudText(canvas, statusLeft + iconWidth + iconGap, percent);
+    hudText(canvas, statusLeft + iconWidth + iconGap, percent, hud.batteryWarning ? hudWarning : hudInk);
 }
 
 bool drawStatusOverlay(int first, int end, const HudStatus& previous)
@@ -737,11 +753,12 @@ bool drawStatusOverlay(int first, int end, const HudStatus& previous)
         hudIcon(canvas, left, gamepadDisconnected, hudWarning);
     if (hud.usb.gamepad || hud.controllerLow) {
         const auto color = hud.controllerLow ? hudWarning : hudInk;
+        const bool gameplayWarning = hud.controllerLow && !hud.usb.gamepad;
         char percent[20]{};
         if (hud.controllerBattery >= 0) {
-            std::snprintf(percent, sizeof(percent), "%s%d%%", hud.controllerLow ? "LOW " : "", hud.controllerBattery);
+            std::snprintf(percent, sizeof(percent), "%s%d%%", gameplayWarning ? "LOW " : "", hud.controllerBattery);
         }
-        if (hud.controllerLow) {
+        if (gameplayWarning) {
             constexpr int padding = 4;
             const int width = iconWidth + iconGap + std::strlen(percent) * hudGlyphWidth;
             canvas.rect(left, hudTop + padding, width + 2 * padding, iconWidth - 2 * padding, hudShadow);
@@ -921,7 +938,7 @@ void tab5ButtonTest()
     const tab5tris::ButtonTestOverlay overlay{
         [](int64_t now, int controllerPercent) {
             const auto previous = hud;
-            sampleDeviceStatus(false, controllerPercent, now);
+            sampleDeviceStatus(false, false, controllerPercent, now);
             return !sameStatus(hud, previous);
         },
         [] { drawStatusOverlay(0, tab5tris::screenWidth, {}); },

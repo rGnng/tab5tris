@@ -740,6 +740,16 @@ write("scene.cpp", list_scene)
 
 game = (upstream / "source/game.cpp").read_text()
 assert game.count("new TitleScene()") == 2
+# The Tab5 renderer draws the label using the same clock as its device warnings.
+game = replace_once(game, """
+    if (demo) {
+        const int x = (savefile->settings.aspectRatio == 0) ? 1 : 3;
+        if (frameCounter % 60 < 30)
+            aprint("DEMO", x, 1);
+        else
+            aprint("    ", x, 1);
+    }
+""", "")
 write("game.cpp", game.replace("new TitleScene()", "new MainMenuScene()"))
 
 saving = (upstream / "source/saving.cpp").read_text()
