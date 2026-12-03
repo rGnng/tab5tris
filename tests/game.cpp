@@ -91,7 +91,7 @@ uint64_t videoHash()
 
 bool mainMenuTarget()
 {
-    return target == "Stats" || target == "Links" || target == "Skin Editor" ||
+    return target == "Stats" || target == "Skin Editor" ||
            target == "Color Editor" || target == "Credits";
 }
 
@@ -99,7 +99,6 @@ bool selectedScreen()
 {
     if (!scene) return false;
     if (target == "Stats") return dynamic_cast<StatScene*>(scene);
-    if (target == "Links") return dynamic_cast<LinksScene*>(scene);
     if (target == "Skin Editor") return dynamic_cast<EditorScene*>(scene);
     if (target == "Color Editor") return dynamic_cast<ColorSelectorScene*>(scene);
     if (target == "Credits") return dynamic_cast<CreditsScene*>(scene);
@@ -150,7 +149,8 @@ uint32_t scriptedKeys()
     }
     if (const auto* menu = dynamic_cast<ModeListScene*>(scene))
         return selectOption(*menu, test == "pause" ? "Marathon" : target);
-    if (selectedScreen()) return 0;
+    if (selectedScreen())
+        return target == "Credits" && reachedMenu >= 0 && frame > reachedMenu + 30 ? KEY_B : 0;
     if (auto* menu = dynamic_cast<Tab5OptionsScene*>(scene)) {
         if (menu->selection == 0) return brightness == 60 ? KEY_RIGHT : KEY_DOWN;
         if (menu->selection == 1) return volume == 70 ? KEY_RIGHT : KEY_DOWN;
@@ -309,7 +309,7 @@ void checkFrame()
     if (test == "attract") {
         if (frame == 220) {
             expect(dynamic_cast<MainMenuScene*>(scene) && !demo, "menu stays active before the demo delay");
-            expect(videoHash() == 0xed5b186c63d8393eull, "main menu RGB565 regression");
+            expect(videoHash() == 0x26671adb64347fe7ull, "main menu RGB565 regression");
         }
         if (frame == 1500)
             expect(demo && videoHash() == 0xf6fab2d2e07513ffull, "idle demo RGB565 regression");
@@ -371,11 +371,36 @@ void checkFrame()
         return;
     }
     if (test == "menu") {
+        if (target == "Credits") {
+            if (const auto* menu = dynamic_cast<MainMenuScene*>(scene)) {
+                expect(std::find(menu->optionList.begin(), menu->optionList.end(), "Links") == menu->optionList.end(),
+                       "the main menu has no separate Links entry");
+                if (reachedMenu >= 0) {
+                    expect(selectOption(*menu, "Credits") == KEY_CONFIRM, "Back returns to Credits on the main menu");
+                    passed = true;
+                }
+                return;
+            }
+        }
         if (!selectedScreen()) return;
         if (reachedMenu < 0) reachedMenu = frame;
-        if (frame >= reachedMenu + 30) {
+        if (frame == reachedMenu + 30) {
             expect(std::any_of(pixels.begin(), pixels.end(), [](auto pixel) { return pixel & 0xffff; }),
                    "target menu rendered visible pixels");
+            if (target == "Credits") {
+                // Verify the quiet zone and the upper left finder of every QR code.
+                constexpr int qrLeft[]{62, 114, 166, 218};
+                for (int x : qrLeft) {
+                    const auto pixel = [&](int dx, int dy) {
+                        return pixels[(30 + dy) * tab5hd::width + x + dx] & 0xffff;
+                    };
+                    const int finder = x == qrLeft[3] ? 6 : 8;
+                    expect(pixel(0, 0) == 0xffff && pixel(finder, finder) == 0 &&
+                           pixel(finder + 1, finder + 1) == 0xffff && pixel(finder + 2, finder + 2) == 0,
+                           "Credits renders all four QR codes with clear finder patterns");
+                }
+                return;
+            }
             passed = true;
         }
         return;

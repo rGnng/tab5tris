@@ -23,6 +23,7 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE TAB5 TE TLN_EXCLUDE_WINDOW T
 set_source_files_properties("display.cpp" PROPERTIES COMPILE_OPTIONS "-O3")
 set_source_files_properties(${apotris_game} "${APOTRIS_GENERATED}/renderer.cpp"
     "${APOTRIS_GENERATED}/screen_menu.cpp" "${APOTRIS_GENERATED}/scene.cpp" "${APOTRIS_GENERATED}/game.cpp"
+    "${APOTRIS_GENERATED}/screen_credits.cpp"
     "${APOTRIS_GENERATED}/rumble_patterns.cpp" "${APOTRIS_GENERATED}/screen_controls.cpp"
     PROPERTIES COMPILE_OPTIONS "-O2")
 set_source_files_properties(${tilengine_core} "${APOTRIS_GENERATED}/tilengine_draw.c"

@@ -40,7 +40,7 @@ foreach(mode IN ITEMS Marathon Sprint Dig Ultra Blitz Combo Survival Classic Mas
     add_test(NAME "mode_${name}" COMMAND game_tests mode "${mode}")
 endforeach()
 
-foreach(screen IN ITEMS Stats Links "Skin Editor" "Color Editor" Credits Tab5 Graphics Audio Controls Handling Gameplay Saving)
+foreach(screen IN ITEMS Stats "Skin Editor" "Color Editor" Credits Tab5 Graphics Audio Controls Handling Gameplay Saving)
     string(REPLACE " " "_" name "${screen}")
     add_test(NAME "menu_${name}" COMMAND game_tests menu "${screen}")
 endforeach()

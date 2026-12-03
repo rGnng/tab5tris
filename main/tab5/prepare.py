@@ -546,6 +546,8 @@ write("entry.cpp", entry)
 
 menu_screen = (upstream / "source/screenTitle.cpp").read_text()
 menu_screen = replace_once(menu_screen, "#include <list>\n", '#include "levels.hpp"\n#include <iterator>\n#include <list>\n')
+menu_screen = replace_once(menu_screen, '"Stats",  "Links",', '"Stats",')
+menu_screen = replace_once(menu_screen, "new DonateLinkScene(true)", "new CreditsScene()")
 menu_screen = replace_once(menu_screen, "int titleFloat = 0;\nOBJ_ATTR* titleSprites[2];\n\n", "")
 a = menu_screen.index("#ifndef MULTIBOOT\n\nvoid showTitleSprites()")
 b = menu_screen.index("void fallingBlocks()", a)
@@ -620,6 +622,17 @@ menu_screen = replace_once(menu_screen, "MainMenuScene::~MainMenuScene() {", """
     if (saveLevelsIn > 0)
         tab5SavePreferences();""")
 write("screen_menu.cpp", menu_screen)
+
+credits = (upstream / "source/screenCredits.cpp").read_text()
+credits = replace_once(credits, '    "",\n' * 4 + '    "Menu Music:",', '    "Menu Music:",')
+credits = replace_once(credits, '    enableBlend((0b101111 << 8) + (1 << 6) + (1 << 3));',
+                       '    initLinks();\n    enableBlend((0b101111 << 8) + (1 << 6) + (1 << 3));')
+credits = replace_once(credits, '    int height = 0;', '    int height = 90;')
+credits = replace_once(credits, 'wordSprites[index]->show(startX, height - scrollOffset, 15);',
+                       'wordSprites[index]->show(startX, y, 15);')
+credits = replace_once(credits, 'void CreditsScene::deinit() {',
+                       'void CreditsScene::deinit() {\n    restoreLinkPalette();')
+write("screen_credits.cpp", credits)
 
 list_scene = (upstream / "source/scene.cpp").read_text()
 list_scene = replace_once(list_scene,
@@ -701,6 +714,11 @@ menu = (upstream / "source/menuSystem.cpp").read_text()
 menu = replace_once(menu, '#include "sceneWindow.hpp"', '#include "sceneWindow.hpp"\n#include "options.hpp"')
 menu = replace_once(menu, 'str == "Video"', 'str == "Tab5"')
 menu = replace_once(menu, 'new WindowOptionScene();', 'new Tab5OptionsScene();')
+menu = replace_once(menu, '    } else if (str == "Links") {\n'
+                    '        changeScene([]() { return new LinksScene(); }, Transitions::FADE);\n', '')
+a = menu.index('    } else if (str == "Website") {')
+b = menu.index('    } else if (str == "Quit") {', a)
+menu = menu[:a] + menu[b:]
 menu = replace_once(menu, '    } else if (str == "Quit") {\n        quit();',
                     '    } else if (str == "Quit") {\n        return;')
 write("menu_system.cpp", menu)
@@ -710,6 +728,17 @@ write("sceneColorEditor.hpp", replace_once(color_editor, "new TitleScene()", "ne
 
 scene = (upstream / "include/scene.hpp").read_text()
 scene = replace_once(scene, 'result.push_front("Video");', 'result.push_front("Tab5");')
+a = scene.index('class LinksScene')
+b = scene.index('#endif', a)
+scene = scene[:a] + scene[b:]
+a = scene.index('#ifndef MULTIBOOT\n\nclass QRScene')
+b = scene.index('#ifdef GBA\nclass MultiplayerProtocolScene', a)
+scene = scene[:a] + scene[b:]
+scene = replace_once(scene, "class CreditsScene : public Scene {", """class CreditsScene : public Scene {
+    u16 previousLinkPalette[2];
+    void initLinks();
+    void restoreLinkPalette();
+""")
 a = scene.index("#ifndef MULTIBOOT\nclass TitleScene")
 b = scene.index("class SimpleListScene", a)
 scene = scene[:a] + scene[b:]
