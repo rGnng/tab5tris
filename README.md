@@ -40,16 +40,16 @@ Leave attract mode running for at least 30 minutes after `Presenting game` appea
 
 Select **Brightness** or **Volume** in the main menu or in **Settings → Tab5**. Use Left or Right to change the shared level from 0 to 9. Level 0 sets the display to 1% brightness or mutes the volume. Level 9 is 100%, with roughly even steps in between. Changes save automatically.
 
-The Tab5 build preserves Apotris's artwork. **Settings → Tab5** controls panel brightness, output volume, and the font. Choose Original or Dot Matrix, which is based on public-domain Font8x8. The original sound effects play through the internal speaker or the 3.5 mm jack. Inserting a plug mutes the speaker and removing it restores the speaker.
+The Tab5 build preserves Apotris's artwork. For **Font**, choose Original or Dot Matrix, which is based on public-domain Font8x8.
 
 Under **Tab5tris → Render resolution** in `idf.py menuconfig`, Balanced uses a 640×360 scene with 2× expansion and Native composes a 1280×720 scene with 32×32 tiles.
 
-The game opens directly to the main menu. Open **Settings → Tab5** to change device settings. Use Left and Right to adjust the selected value and hold either direction to repeat numerical adjustments. Settings save to the Tab5 when you leave the page. Quit is currently inactive.
+The game opens directly to the main menu. Open **Settings → Tab5** for device settings. The page shows ten rows at a time. Scroll down for **Controller Rate**, **Button Test**, and **Controller battery**. Use Left and Right to adjust the selected value and hold either direction to repeat numerical adjustments. Settings save to the Tab5 when you leave the page. Quit is currently inactive.
 
 - **Demo Mode** controls how long the main menu can sit idle before attract mode starts. The default is 10 seconds. Turn it off to keep the menu active.
 - **Demo Sound** sets the attract-mode sound level from 0 to 9. Level 0 mutes the demo and is the default.
 - **Screen Rotation** selects 0° or 180°. The default of 180° places the ¼-inch mounting thread at the bottom.
-- **USB Mode** selects full/low-speed compatibility or high speed on the next boot.
+- **USB (Next Boot)** selects full/low-speed compatibility or high speed on the next boot.
 - **FPS Display** toggles the overlay with presented game FPS and panel refresh.
 - **Battery Charging** enables the Tab5 charger in 500 mA mode. Changes apply immediately. Charging is on by default.
 - **Skip High Score Name** records scores without asking for a name and hides names on scoreboards. It’s off by default.
@@ -57,11 +57,17 @@ The game opens directly to the main menu. Open **Settings → Tab5** to change d
 
 The main menu shows an estimated percentage and a dot-matrix charging icon when a Tab5 battery is installed. During play the battery indicator appears at 20% or below. The estimate uses pack voltage, and the charging icon reflects measured current into the pack. [M5Stack Tab5 hardware](https://docs.m5stack.com/en/core/Tab5) · [mpdtab5 battery control and monitoring](https://github.com/rGnng/mpdtab5/blob/cb70a7d1bbf4959a3517ad19098a34c19047c6bb/firmware/README.md)
 
+## Audio
+
+The original Apotris sound effects play through the internal speaker or the 3.5 mm jack. Inserting a plug mutes the speaker. Removing it restores speaker output.
+
+The mixer keeps the selected output active and streams silent PCM between effects. It uses short I²S DMA buffers and fades about 1 ms of each effect's source audio at both edges to reduce clicks and pops. [Audio mixer](main/tab5/audio.cpp)
+
 ## Controls
 
 On a USB keyboard, use the arrow keys to navigate, Enter to select, Z to go back, and Esc to pause. Default play controls are Left and Right to move, Down to soft drop, Up or Space to hard drop, X and Z to rotate, A to rotate 180°, C to hold, and S to activate Zone in modes that support it. Use Apotris's Controls menu to change bindings.
 
-The firmware accepts hot-plugged USB HID devices and can use one keyboard and one gamepad together through a USB hub. Keep **USB Mode** on **Compatibility** when connecting full- or low-speed peripherals through a high-speed hub. The main menu shows an icon for each connected input device, and **Button Test** shows their inputs separately. [ESP32-P4 USB host and hub support](https://docs.espressif.com/projects/esp-usb/en/latest/esp32p4/usb_host.html)
+The firmware accepts hot-plugged USB HID devices and can use one keyboard and one gamepad together through a USB hub. Set **USB (Next Boot)** to **Compatible** when connecting full- or low-speed peripherals through a high-speed hub. The main menu shows an icon for each connected input device, and **Button Test** shows their inputs separately. [ESP32-P4 USB host and hub support](https://docs.espressif.com/projects/esp-usb/en/latest/esp32p4/usb_host.html)
 
 The gamepad parser supports hats, directional buttons, axes, and face buttons. The 8BitDo Pro 3 also works through its included 2.4 GHz USB receiver. The firmware supports the receiver's XInput and Switch-compatible USB modes as well as standard HID gamepads. **Settings → Tab5** shows the controller report rate and battery level. When the controller reports its battery level, the main menu shows it beside the controller icon and gameplay shows an amber warning at 25% or below.
 
