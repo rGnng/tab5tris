@@ -58,7 +58,7 @@ int brightness = 60, volume = 70;
 bool dotFont = true;
 tab5tris::Tab5Settings deviceSettings;
 int buttonTestRuns;
-bool sawTenTab5Rows, sawLastTab5Row;
+bool sawCompactSettings, sawTenTab5Rows, sawLastTab5Row;
 std::array<uint32_t, tab5hd::width * tab5hd::height> pixels;
 
 struct MenuAdjustment {
@@ -474,8 +474,12 @@ void checkFrame()
     }
     if (test == "attract") {
         if (frame == 220) {
-            expect(dynamic_cast<MainMenuScene*>(scene) && !demo, "menu stays active before the demo delay");
-            expect(videoHash() == 0x977742fa7adb5d73ull, "main menu RGB565 regression");
+            const auto* menu = dynamic_cast<MainMenuScene*>(scene);
+            expect(menu && !demo, "menu stays active before the demo delay");
+            expect(menu->wordSprites[8]->text == "Quit" && menu->wordSprites[8]->sprites[0]->enabled &&
+                       !menu->arrowSprites[1]->enabled,
+                   "all nine main-menu entries fit on screen");
+            expect(videoHash() == 0x9e94acf513785c2dull, "main menu RGB565 regression");
         }
         if (frame == 1500)
             expect(demo && videoHash() == 0x37265004f869436eull, "idle demo RGB565 regression");
@@ -518,6 +522,12 @@ void checkFrame()
         return;
     }
     if (test == "options") {
+        if (const auto* settings = dynamic_cast<SettingsScene*>(scene); settings && !settings->refreshText) {
+            expect(settings->wordSprites[0]->text == "Tab5" && settings->wordSprites[7]->text == "Defaults" &&
+                       settings->wordSprites[7]->sprites[0]->enabled && !settings->arrowSprites[1]->enabled,
+                   "all eight Settings categories fit on screen");
+            sawCompactSettings = true;
+        }
         if (const auto* options = dynamic_cast<Tab5OptionsScene*>(scene)) {
             if (options->listStart == 0 && !options->moving) {
                 const auto* first = options->labels[0]->sprites[0];
@@ -570,6 +580,7 @@ void checkFrame()
                    "main menu reflects changes in Settings");
             expect(savedPreferences > 0, "settings requested persistence on exit");
             expect(buttonTestRuns == 1, "Button Test is reachable from the options menu");
+            expect(sawCompactSettings, "the compact Settings menu was drawn");
             expect(sawTenTab5Rows && sawLastTab5Row, "Tab5 shows the expanded list at both ends");
             passed = true;
         }

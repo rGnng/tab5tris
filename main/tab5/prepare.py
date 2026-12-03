@@ -700,6 +700,14 @@ credits = replace_once(credits, '    "",\n' * 4 + '    "Menu Music:",', '''    "
 write("screen_credits.cpp", credits)
 
 list_scene = (upstream / "source/scene.cpp").read_text()
+a = list_scene.index("void SimpleListScene::draw()")
+b = list_scene.index("bool SimpleListScene::control()", a)
+layout = list_scene[a:b]
+layout = replace_once(layout, "    const int space = 1;\n\n", "")
+layout = replace_once(layout, "(movingDirection) * (space + 1) * 8", "movingDirection * rowPitch")
+layout = replace_once(layout, "startY + 8 * (space + 1) * i", "startY + rowPitch * i")
+layout = replace_once(layout, "(elementMax + 2) * (1 + space) * 8", "(elementMax + 2) * rowPitch")
+list_scene = list_scene[:a] + layout + list_scene[b:]
 list_scene = replace_once(list_scene,
     "        if (refreshText)\n            wordSprites[index]->setText(option);\n\n        int len = getVariableWidth(option);",
     "        const auto& label = optionLabel(option);\n"
@@ -1003,6 +1011,17 @@ scene = replace_once(scene, "        std::list<std::string> result = menuOptions
                      "        result.insert(++afterPlay, {\"Brightness\", \"Volume\"});")
 scene = replace_once(scene, "    ~MainMenuScene();",
                      "    ~MainMenuScene();\n    const std::string& optionLabel(const std::string& option) const override;")
+scene = replace_once(scene, "    const int elementMax = 4;",
+                     """    const int elementMax;
+    const int rowPitch;
+
+    explicit SimpleListScene(bool compact = false)
+        : elementMax(compact ? 8 : 4), rowPitch(compact ? 12 : 16) {}""")
+scene = replace_once(scene, "    ~MainMenuScene();",
+                     "    MainMenuScene() : SimpleListScene(true) {}\n    ~MainMenuScene();")
+scene = replace_once(scene, "class SettingsScene : public SimpleListScene {\npublic:",
+                     "class SettingsScene : public SimpleListScene {\npublic:\n"
+                     "    SettingsScene() : SimpleListScene(true) {}")
 scene = replace_once(scene, "    WordSprite* labels[7];", "    WordSprite* labels[10]{};")
 scene = replace_once(scene, "    const int elementMax = 5;",
                      """    const int elementMax;
