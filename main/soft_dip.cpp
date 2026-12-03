@@ -15,6 +15,7 @@ namespace {
 constexpr auto tag = "soft_dip";
 constexpr auto preferences = "apotris_tab5";
 constexpr auto settingsKey = "soft_dip";
+constexpr Pixel black = 0;
 constexpr Pixel gold = rgb(251, 204, 104);
 constexpr Pixel paper = rgb(236, 242, 232);
 constexpr Pixel muted = rgb(105, 135, 130);
@@ -29,9 +30,10 @@ struct Button {
         return input.x >= x && input.x < x + width && input.y >= y && input.y < y + height;
     }
 
-    void draw(Canvas& canvas, std::string_view label, bool focused = false) const
+    void draw(Canvas& canvas, std::string_view label, bool focused = false, bool outlined = false) const
     {
-        canvas.rect(x, y, width, height, panel);
+        canvas.rect(x, y, width, height, outlined ? muted : panel);
+        if (outlined) canvas.rect(x + 2, y + 2, width - 4, height - 4, black);
         if (focused) canvas.rect(x, y + height - 3, width, 3, gold);
         const int textWidth = static_cast<int>(label.size()) * 18;
         canvas.text(x + (width - textWidth) / 2, y + (height - 21) / 2, 3,
@@ -246,7 +248,7 @@ SoftDipSettings loadSoftDip()
 
 void drawSoftDipButton(Canvas& canvas)
 {
-    softDipButton.draw(canvas, "SOFT DIP", true);
+    softDipButton.draw(canvas, "SOFT DIP", true, true);
     canvas.text(342, 615, 2, muted, "X / SELECT / TOUCH");
 }
 
@@ -258,7 +260,7 @@ bool wantsSoftDip(const BootInput& input)
 
 void drawContinueButton(Canvas& canvas)
 {
-    continueButton.draw(canvas, "CONTINUE");
+    continueButton.draw(canvas, "CONTINUE", false, true);
 }
 
 bool wantsContinue(const BootInput& input)

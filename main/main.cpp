@@ -24,7 +24,6 @@ constexpr Pixel muted = rgb(105, 135, 130);
 constexpr Pixel mint = rgb(105, 244, 186);
 constexpr Pixel gold = rgb(251, 204, 104);
 constexpr Pixel warning = rgb(255, 143, 95);
-constexpr Pixel grid = rgb(20, 37, 40);
 constexpr int64_t postUs = 3'000'000;
 struct Post {
     int64_t start = 0;
@@ -97,7 +96,7 @@ void drawPost(Display& display, const Post& post, const Scanout& stats, int64_t 
         row(canvas, 415, "TAB5 BATTERY MONITOR", "UNAVAILABLE", muted);
     }
 
-    canvas.rect(74, 502, 1132, 6, grid);
+    canvas.rect(74, 502, 1132, 6, black);
     const auto elapsed = std::clamp(now - post.start, int64_t{0}, postUs);
     canvas.rect(74, 502, 1132 * elapsed / postUs, 6, gold);
     canvas.rect(74, 536, 640, 34, black);
