@@ -34,4 +34,5 @@ target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-error=address -Wno-error=pa
 idf_component_get_property(usb_component_dir espressif__usb COMPONENT_DIR)
 target_include_directories(${COMPONENT_LIB} PRIVATE "${usb_component_dir}/private_include")
 target_link_libraries(${COMPONENT_LIB} INTERFACE
+    "-Wl,--wrap=i2s_new_channel"
     "-Wl,--wrap=hcd_port_recover" "-Wl,--wrap=hcd_port_command" "-Wl,--wrap=enum_install")

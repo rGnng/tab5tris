@@ -20,6 +20,26 @@
 extern const uint8_t pcm[] asm("_binary_effects_pcm_start");
 
 namespace {
+constexpr unsigned effectFadeSamples = effectSampleRate / 1000;
+constexpr unsigned audioBlockFrames = 96;
+}
+
+extern "C" esp_err_t __real_i2s_new_channel(const i2s_chan_config_t*, i2s_chan_handle_t*, i2s_chan_handle_t*);
+
+extern "C" esp_err_t __wrap_i2s_new_channel(const i2s_chan_config_t* config,
+                                           i2s_chan_handle_t* tx, i2s_chan_handle_t* rx)
+{
+    if (!config || config->id != CONFIG_BSP_I2S_NUM || !tx || !rx)
+        return __real_i2s_new_channel(config, tx, rx);
+
+    // Keep the BSP's pin and codec setup, with fewer silent frames queued ahead of effects.
+    auto audio = *config;
+    audio.dma_desc_num = 4;
+    audio.dma_frame_num = audioBlockFrames;
+    return __real_i2s_new_channel(&audio, tx, rx);
+}
+
+namespace {
 struct Sound {
     EffectRange range;
     int volume;
@@ -34,6 +54,15 @@ struct Voice {
     int volume = 0;
 
     bool running() const { return (position >> 16) < count; }
+
+    int nextSample()
+    {
+        const auto index = static_cast<unsigned>(position >> 16);
+        position += step;
+        // Some upstream effects start or end on a nonzero PCM sample.
+        const auto fade = static_cast<int>(std::min({index, count - 1 - index, effectFadeSamples}));
+        return samples[index] * volume * fade / (1000 * static_cast<int>(effectFadeSamples));
+    }
 };
 
 QueueHandle_t queue;
@@ -122,22 +151,17 @@ void mixer(void*)
     int master = tab5Volume();
     esp_codec_dev_set_out_vol(speaker, master);
     std::array<Voice, 4> voices{};
-    std::array<int16_t, 256 * 2> output{};
-    ESP_LOGI("apotris", "Apotris sound effects ready");
+    std::array<int16_t, audioBlockFrames * 2> output{};
+    ESP_LOGI("apotris", "Apotris sound effects ready (continuous PCM)");
     while (true) {
-        const bool busy = std::any_of(voices.begin(), voices.end(), [](const Voice& v) { return v.running(); });
         jack.poll();
         Sound sound;
-        const bool queued = xQueueReceive(queue, &sound, busy ? 0 : pdMS_TO_TICKS(10)) == pdTRUE;
-        if (!busy && !queued) continue;
-        if (queued) {
-            do {
-                auto voice = std::find_if(voices.begin(), voices.end(), [](const Voice& v) { return !v.running(); });
-                if (voice == voices.end()) voice = voices.begin();
-                const auto range = sound.range;
-                *voice = {reinterpret_cast<const int16_t*>(pcm) + range.offset,
-                          range.samples, 0, sound.step, sound.volume};
-            } while (xQueueReceive(queue, &sound, 0) == pdTRUE);
+        while (xQueueReceive(queue, &sound, 0) == pdTRUE) {
+            auto voice = std::find_if(voices.begin(), voices.end(), [](const Voice& v) { return !v.running(); });
+            if (voice == voices.end()) voice = voices.begin();
+            const auto range = sound.range;
+            *voice = {reinterpret_cast<const int16_t*>(pcm) + range.offset,
+                      range.samples, 0, sound.step, sound.volume};
         }
         const int selectedVolume = tab5Volume();
         if (selectedVolume != master && esp_codec_dev_set_out_vol(speaker, selectedVolume) == ESP_CODEC_DEV_OK)
@@ -145,12 +169,11 @@ void mixer(void*)
         for (size_t i = 0; i < output.size(); i += 2) {
             int value = 0;
             for (auto& voice : voices) {
-                if (!voice.running()) continue;
-                value += voice.samples[voice.position >> 16] * voice.volume / 1000;
-                voice.position += voice.step;
+                if (voice.running()) value += voice.nextSample();
             }
             output[i] = output[i + 1] = std::clamp(value, -32768, 32767);
         }
+        // Keep sending zero PCM between effects. The blocking I2S write clocks the mixer.
         if (esp_codec_dev_write(speaker, output.data(), sizeof(output)) != ESP_CODEC_DEV_OK)
             vTaskDelay(pdMS_TO_TICKS(10));
     }
