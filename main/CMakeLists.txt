@@ -21,7 +21,7 @@ endif()
 target_compile_definitions(${COMPONENT_LIB} PRIVATE TAB5 TE TLN_EXCLUDE_WINDOW TAB5_TILE_SCALE=${tab5_scene_scale})
 set_source_files_properties("display.cpp" PROPERTIES COMPILE_OPTIONS "-O3")
 set_source_files_properties(${apotris_game} "${APOTRIS_GENERATED}/renderer.cpp"
-    "${APOTRIS_GENERATED}/screen_menu.cpp" "${APOTRIS_GENERATED}/game.cpp"
+    "${APOTRIS_GENERATED}/screen_menu.cpp" "${APOTRIS_GENERATED}/scene.cpp" "${APOTRIS_GENERATED}/game.cpp"
     PROPERTIES COMPILE_OPTIONS "-O2")
 set_source_files_properties(${tilengine_core} "${APOTRIS_GENERATED}/tilengine_draw.c"
     "${APOTRIS_GENERATED}/tilengine_palette.c" "tab5/rgb565_blitters.c" "tab5/platform.cpp"

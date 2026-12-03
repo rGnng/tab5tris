@@ -41,6 +41,34 @@ int brightness = 60, volume = 70;
 bool dotFont = true;
 std::array<uint32_t, tab5hd::width * tab5hd::height> pixels;
 
+struct MenuAdjustment {
+    std::string_view option;
+    uint32_t key;
+    int percent;
+    int level;
+};
+constexpr MenuAdjustment adjustments[]{
+    {"Brightness", KEY_LEFT, 1, 0},
+    {"Brightness", KEY_LEFT, 1, 0},
+    {"Brightness", KEY_CONFIRM, 1, 0},
+    {"Brightness", KEY_RIGHT, 11, 1},
+    {"Brightness", KEY_RIGHT, 22, 2},
+    {"Volume", KEY_LEFT, 0, 0},
+    {"Volume", KEY_LEFT, 0, 0},
+    {"Volume", KEY_RIGHT, 11, 1},
+    {"Volume", KEY_RIGHT, 22, 2},
+    {"Volume", KEY_RIGHT, 33, 3},
+    {"Volume", KEY_RIGHT, 44, 4},
+    {"Volume", KEY_RIGHT, 56, 5},
+    {"Volume", KEY_RIGHT, 67, 6},
+    {"Volume", KEY_RIGHT, 78, 7},
+    {"Volume", KEY_RIGHT, 89, 8},
+    {"Volume", KEY_RIGHT, 100, 9},
+    {"Volume", KEY_RIGHT, 100, 9},
+};
+size_t adjustmentIndex;
+int adjustmentFrame = -1;
+
 void expect(bool condition, const char* message)
 {
     if (condition) return;
@@ -98,6 +126,15 @@ uint32_t scriptedKeys()
         return frame >= 2300 && dynamic_cast<GameScene*>(scene) ? KEY_CONFIRM : 0;
     if (test == "demo_off") return frame == 216 ? KEY_B : 0;
     if (const auto* menu = dynamic_cast<MainMenuScene*>(scene)) {
+        if (test == "main_menu_controls") {
+            if (adjustmentIndex == std::size(adjustments) || adjustmentFrame >= 0)
+                return 0;
+            const auto& adjustment = adjustments[adjustmentIndex];
+            const auto key = selectOption(*menu, adjustment.option);
+            if (key != KEY_CONFIRM) return key;
+            adjustmentFrame = frame;
+            return adjustment.key;
+        }
         if (test == "options") return selectOption(*menu, "Settings");
         if (test == "quit") {
             if (quitConfirmedAt >= 0) return 0;
@@ -239,7 +276,7 @@ void checkFrame()
     if (test == "attract") {
         if (frame == 220) {
             expect(dynamic_cast<MainMenuScene*>(scene) && !demo, "menu stays active before the demo delay");
-            expect(videoHash() == 0x3df2a396f59ea923ull, "main menu RGB565 regression");
+            expect(videoHash() == 0xed5b186c63d8393eull, "main menu RGB565 regression");
         }
         if (frame == 1500)
             expect(demo && videoHash() == 0xf6fab2d2e07513ffull, "idle demo RGB565 regression");
@@ -258,6 +295,26 @@ void checkFrame()
             const auto* menu = dynamic_cast<MainMenuScene*>(scene);
             expect(menu && selectOption(*menu, "Quit") == KEY_CONFIRM, "Quit leaves the main menu active");
             passed = true;
+        }
+        return;
+    }
+    if (test == "main_menu_controls") {
+        const auto* menu = dynamic_cast<MainMenuScene*>(scene);
+        if (scene)
+            expect(menu, "adjusting a level leaves the main menu active");
+        if (adjustmentIndex == std::size(adjustments)) {
+            if (savedPreferences) {
+                expect(savedPreferences == 1, "menu adjustments saved together");
+                passed = true;
+            }
+        } else if (adjustmentFrame >= 0 && frame > adjustmentFrame) {
+            const auto& adjustment = adjustments[adjustmentIndex++];
+            const bool backlight = adjustment.option == "Brightness";
+            expect((backlight ? brightness : volume) == adjustment.percent, "correct level sent to the device");
+            const std::string label(adjustment.option);
+            expect(menu->optionLabel(label) == label + " <" + std::to_string(adjustment.level) + ">",
+                   "menu displays the updated 0-9 level");
+            adjustmentFrame = -1;
         }
         return;
     }
@@ -391,6 +448,8 @@ int main(int argc, char** argv)
         rules();
         return 0;
     }
+    if (test == "main_menu_controls")
+        brightness = volume = 10;
     const int result = apotrisMain();
     expect(result == 0 && passed, "timed out before the expected result");
     return 0;

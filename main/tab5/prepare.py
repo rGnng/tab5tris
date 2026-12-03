@@ -521,6 +521,7 @@ entry = entry.replace("loadTiles(2, 1, font1tiles_bin, font1tiles_bin_size / 32)
 write("entry.cpp", entry)
 
 menu_screen = (upstream / "source/screenTitle.cpp").read_text()
+menu_screen = replace_once(menu_screen, "#include <list>\n", "#include <algorithm>\n#include <iterator>\n#include <list>\n")
 menu_screen = replace_once(menu_screen, "int titleFloat = 0;\nOBJ_ATTR* titleSprites[2];\n\n", "")
 a = menu_screen.index("#ifndef MULTIBOOT\n\nvoid showTitleSprites()")
 b = menu_screen.index("void fallingBlocks()", a)
@@ -532,10 +533,58 @@ menu_screen = menu_screen[:a] + """std::function<Scene*()> MainMenuScene::previo
 }
 
 """ + menu_screen[b:]
-menu_screen = replace_once(menu_screen, "bool MainMenuScene::control() {", """bool MainMenuScene::control() {
-    if (key_hit(savefile->settings.menuKeys.cancel))
-        return true;""")
+menu_screen = replace_once(menu_screen, "bool MainMenuScene::control() {", """namespace {
+constexpr int maxMenuLevel = 9;
+
+int menuLevel(int percent) {
+    return (percent * maxMenuLevel + 50) / 100;
+}
+}
+
+void MainMenuScene::refreshLevels() {
+    brightnessLabel = "Brightness <" + std::to_string(menuLevel(tab5Brightness())) + ">";
+    volumeLabel = "Volume <" + std::to_string(menuLevel(tab5Volume())) + ">";
+    refreshText = true;
+}
+
+const std::string& MainMenuScene::optionLabel(const std::string& option) const {
+    if (option == "Brightness") return brightnessLabel;
+    if (option == "Volume") return volumeLabel;
+    return option;
+}
+
+bool MainMenuScene::control() {
+    const auto& keys = savefile->settings.menuKeys;
+    if (key_hit(keys.cancel))
+        return true;
+
+    const auto& option = *std::next(optionList.begin(), selection);
+    const bool brightness = option == "Brightness";
+    if (brightness || option == "Volume") {
+        const int direction = bool(key_hit(keys.right)) - bool(key_hit(keys.left));
+        if (direction) {
+            const auto read = brightness ? tab5Brightness : tab5Volume;
+            const auto set = brightness ? tab5SetBrightness : tab5SetVolume;
+            const int percent = read();
+            const int level = std::clamp(menuLevel(percent) + direction, 0, maxMenuLevel);
+            const int adjusted = brightness && level == 0 ? 1 : (level * 100 + maxMenuLevel / 2) / maxMenuLevel;
+            if (adjusted != percent) {
+                set(adjusted);
+                if (read() != percent) {
+                    refreshLevels();
+                    saveLevelsIn = 30;
+                    sfx(SFX_MENUMOVE);
+                }
+            }
+            return true;
+        }
+        if (key_hit(keys.confirm))
+            return true;
+    }""")
 menu_screen = replace_once(menu_screen, "    SimpleListScene::update();\n\n    if (donationVisible)", """    SimpleListScene::update();
+
+    if (saveLevelsIn > 0 && --saveLevelsIn == 0)
+        tab5SavePreferences();
 
     const int delay = tab5DemoDelayFrames();
     if (keys_raw() || key_hit(KEY_FULL)) {
@@ -552,11 +601,23 @@ menu_screen = replace_once(menu_screen, "    SimpleListScene::update();\n\n    i
 
     if (donationVisible)""")
 menu_screen = replace_once(menu_screen, "void MainMenuScene::init() {", """void MainMenuScene::init() {
+    refreshLevels();
     if (demo) {
         demo = false;
         enableBot = false;
     }""")
+menu_screen = replace_once(menu_screen, "MainMenuScene::~MainMenuScene() {", """MainMenuScene::~MainMenuScene() {
+    if (saveLevelsIn > 0)
+        tab5SavePreferences();""")
 write("screen_menu.cpp", menu_screen)
+
+list_scene = (upstream / "source/scene.cpp").read_text()
+list_scene = replace_once(list_scene,
+    "        if (refreshText)\n            wordSprites[index]->setText(option);\n\n        int len = getVariableWidth(option);",
+    "        const auto& label = optionLabel(option);\n"
+    "        if (refreshText)\n            wordSprites[index]->setText(label);\n\n"
+    "        int len = getVariableWidth(label);")
+write("scene.cpp", list_scene)
 
 game = (upstream / "source/game.cpp").read_text()
 assert game.count("new TitleScene()") == 2
@@ -625,5 +686,20 @@ scene = replace_once(scene, 'result.push_front("Video");', 'result.push_front("T
 a = scene.index("#ifndef MULTIBOOT\nclass TitleScene")
 b = scene.index("class SimpleListScene", a)
 scene = scene[:a] + scene[b:]
-write("scene.hpp", replace_once(scene, "class MainMenuScene : public SimpleListScene {",
-                                "class MainMenuScene : public SimpleListScene {\n    int demoTimer = 0;"))
+scene = replace_once(scene, "    std::list<std::string> optionList;\n\n    virtual std::string name()",
+                     "    std::list<std::string> optionList;\n"
+                     "    virtual const std::string& optionLabel(const std::string& option) const { return option; }"
+                     "\n\n    virtual std::string name()")
+scene = replace_once(scene, "class MainMenuScene : public SimpleListScene {", """class MainMenuScene : public SimpleListScene {
+    int demoTimer = 0;
+    int saveLevelsIn = 0;
+    std::string brightnessLabel;
+    std::string volumeLabel;
+    void refreshLevels();""")
+scene = replace_once(scene, "        std::list<std::string> result = menuOptions;",
+                     "        std::list<std::string> result = menuOptions;\n"
+                     "        auto afterPlay = result.begin();\n"
+                     "        result.insert(++afterPlay, {\"Brightness\", \"Volume\"});")
+scene = replace_once(scene, "    ~MainMenuScene();",
+                     "    ~MainMenuScene();\n    const std::string& optionLabel(const std::string& option) const override;")
+write("scene.hpp", scene)

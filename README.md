@@ -42,6 +42,8 @@ Leave attract mode running for at least 30 minutes after `Presenting game` appea
 
 ## Settings
 
+Select **Brightness** or **Volume** in the main menu and use Left or Right to change the level from 0 to 9. Level 0 sets the display to 1% brightness or mutes the volume. Level 9 is 100%, with roughly even steps in between. Changes save automatically.
+
 The Tab5 build preserves Apotris's artwork. **Settings → Tab5** controls panel brightness, output volume, and the font. Choose Original or Dot Matrix, which is based on public-domain Font8x8. The original sound effects play through the internal speaker or the 3.5 mm jack. Inserting a plug mutes the speaker and removing it restores the speaker.
 
 Under **Tab5tris → Render resolution** in `idf.py menuconfig`, Balanced uses a 640×360 scene with 2× expansion and Native composes a 1280×720 scene with 32×32 tiles.

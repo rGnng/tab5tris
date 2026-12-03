@@ -289,7 +289,7 @@ void loadPreferences()
     if (nvs_open(preferencesNamespace, NVS_READONLY, &prefs) != ESP_OK) return;
     uint32_t packed;
     if (nvs_get_u32(prefs, "settings", &packed) == ESP_OK) {
-        brightness = std::clamp(static_cast<int>(packed & 255), 5, 100);
+        brightness = std::clamp(static_cast<int>(packed & 255), 1, 100);
         speakerVolume.store(std::min(static_cast<int>((packed >> 8) & 255), 100), std::memory_order_relaxed);
         dotFont = (packed >> 16) & 1;
         savedPreferences = packed;
@@ -809,7 +809,7 @@ int tab5Brightness() { return brightness; }
 
 void tab5SetBrightness(int percent)
 {
-    const int value = std::clamp(percent, 5, 100);
+    const int value = std::clamp(percent, 1, 100);
     if (bsp_display_brightness_set(value) == ESP_OK)
         brightness = value;
 }
