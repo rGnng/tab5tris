@@ -293,6 +293,48 @@ tiled = replace_once(tiled, "static bool DrawTiledScanline(int nlayer, uint32_t*
                      "                              int tx1, int tx2) {",
                      """static bool drawTiledSpan(int nlayer, uint32_t* dstpixel, int nscan,
                           int tx1, int tx2, ScanBlitPtr covered) {""")
+tiled = """/* The menu's translucent backdrop repeats a solid tile across the viewport.
+ * Recognize the actual pixels and tile entries so fades, clipping and layers
+ * using the same tilemap for other purposes still render normally. */
+static bool drawSolidTileSpan(const Layer* layer, const Tile* row, int first_tile,
+                              int source_x, int source_y, uint32_t* dst, int width) {
+    const Tile tile = row[first_tile];
+    if (!tile.index || tile.flags || width <= 0)
+        return false;
+
+    const TLN_Tilemap tilemap = layer->tilemap;
+    const TLN_Tileset tileset = tilemap->tilesets[tile.tileset];
+    const int tile_width = tileset->width;
+    const uint8_t* pixels = &GetTilesetPixel(tileset, tileset->tiles[tile.index], 0, source_y);
+    const uint8_t ink = pixels[0];
+    if (!ink)
+        return false;
+    for (int x = 1; x < tile_width; ++x)
+        if (pixels[x] != ink)
+            return false;
+
+    int column = first_tile;
+    for (int x = tile_width - source_x; x < width; x += tile_width) {
+        if (++column == tilemap->cols)
+            column = 0;
+        if (row[column].value != tile.value)
+            return false;
+    }
+
+    TLN_Palette palette = layer->palette;
+    if (!palette)
+        palette = engine->palettes[tile.palette];
+    if (!palette)
+        palette = tileset->palette;
+    tab5BlitSolid565(dst, tab5Palette565(palette)[ink], width, layer->blend);
+    return true;
+}
+
+""" + tiled
+tiled = replace_once(tiled, "    /* fill whole scanline */",
+                     "    if (layer->blend && !covered && !layer->column &&\n"
+                     "        drawSolidTileSpan(layer, row, xtile, srcx, pixel_row, dstpixel + tx1, tx2 - tx1))\n"
+                     "        return false;\n\n    /* fill whole scanline */")
 tiled = replace_once(tiled, "    const Layer* layer = (const Layer*)&engine->layers[nlayer];\n",
                      """    const Layer* layer = (const Layer*)&engine->layers[nlayer];
     const ScanBlitPtr layerBlit = layer->blitters[1];
@@ -644,14 +686,15 @@ menu_screen = replace_once(menu_screen, "MainMenuScene::~MainMenuScene() {", """
 write("screen_menu.cpp", menu_screen)
 
 credits = (upstream / "source/screenCredits.cpp").read_text()
-credits = replace_once(credits, '    "",\n' * 4 + '    "Menu Music:",', '    "Menu Music:",')
-credits = replace_once(credits, '    enableBlend((0b101111 << 8) + (1 << 6) + (1 << 3));',
-                       '    initLinks();\n    enableBlend((0b101111 << 8) + (1 << 6) + (1 << 3));')
-credits = replace_once(credits, '    int height = 0;', '    int height = 90;')
-credits = replace_once(credits, 'wordSprites[index]->show(startX, height - scrollOffset, 15);',
-                       'wordSprites[index]->show(startX, y, 15);')
-credits = replace_once(credits, 'void CreditsScene::deinit() {',
-                       'void CreditsScene::deinit() {\n    restoreLinkPalette();')
+credits = replace_once(credits, '    "",\n' * 4 + '    "Menu Music:",', '''    "",
+    "Apotris Links",
+    "apotris.com",
+    "apotris.com/wiki",
+    "apotris.com/donate",
+    "apotris.com/discord",
+    "",
+    "",
+    "Menu Music:",''')
 write("screen_credits.cpp", credits)
 
 list_scene = (upstream / "source/scene.cpp").read_text()
@@ -820,11 +863,6 @@ scene = scene[:a] + scene[b:]
 a = scene.index('#ifndef MULTIBOOT\n\nclass QRScene')
 b = scene.index('#ifdef GBA\nclass MultiplayerProtocolScene', a)
 scene = scene[:a] + scene[b:]
-scene = replace_once(scene, "class CreditsScene : public Scene {", """class CreditsScene : public Scene {
-    u16 previousLinkPalette[2];
-    void initLinks();
-    void restoreLinkPalette();
-""")
 a = scene.index("#ifndef MULTIBOOT\nclass TitleScene")
 b = scene.index("class SimpleListScene", a)
 scene = scene[:a] + scene[b:]

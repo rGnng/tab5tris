@@ -16,7 +16,7 @@ ctest --test-dir build/host-tests --output-on-failure
 | --- | --- |
 | Game rules | Seeded spawn and seven-bag, left press and release, DAS/ARR, both quarter-turns, hold lockout, hard drop, line clear, score, Sprint victory, timed-mode expiry, and Zone activation. |
 | Offline modes | Navigate the main and Play menus into Marathon, Sprint, Dig, Ultra, Blitz, Combo, Survival, Classic, Master, Death, Zen, CPU Battle, and Training. Verify the selected ruleset advances and places pieces. |
-| Menus and game lifecycle | Open the settings pages, editors, stats, and Credits, and check the four QR codes in Credits. Exercise pause and resume, main-menu brightness and volume levels and autosave, font switching, and the inactive Quit item. |
+| Menus and game lifecycle | Open the settings pages, editors, stats, and Credits, and check that all four links scroll with Credits. Exercise pause and resume, main-menu brightness and volume levels and autosave, font switching, and the inactive Quit item. |
 | Game settings storage | Save and discard changes without microSD, retry an NVS write failure, reload settings, and verify that legacy migration leaves score and statistics data on the card. |
 | Rendering and attract mode | Check reference RGB565 pixels for the main menu, attract mode, and Zone flashes. Verify direct menu startup, demo-off behavior, and the return from attract mode. |
 | Keyboard and controller | Decode keyboard and controller reports, hats, extra buttons, battery telemetry, and malformed reports. Check Switch-compatible and XInput rumble packets and the playback and stop of an Apotris test pattern. |

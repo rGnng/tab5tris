@@ -111,6 +111,25 @@ void BlitColor(void* target, uint32_t color, int width, uint8_t* blend)
     fillSpan(target, tab5Pixel565(color), width, blend);
 }
 
+void tab5BlitSolid565(uint32_t* dst, uint32_t color, int width, const uint8_t* blend)
+{
+    if (blend != mix75 || width <= TAB5_TILE_SCALE) {
+        fillSpan(dst, color, width, blend);
+        return;
+    }
+
+    // The menu's checker pattern repeats these two colors across most of a row.
+    // Blend falling blocks and other colors individually when they differ.
+    const uint32_t first = dst[0];
+    const uint32_t second = dst[TAB5_TILE_SCALE];
+    const uint32_t mixedFirst = blendMix75(color, first);
+    const uint32_t mixedSecond = blendMix75(color, second);
+    for (int x = 0; x < width; ++x) {
+        const uint32_t pixel = dst[x];
+        dst[x] = pixel == first ? mixedFirst : pixel == second ? mixedSecond : blendMix75(color, pixel);
+    }
+}
+
 static inline void blitMasked(const uint32_t* src, uint32_t* dst, int width, const uint8_t* blend)
 {
     if (!blend) {

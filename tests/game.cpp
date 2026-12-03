@@ -33,6 +33,7 @@ std::string_view test, target;
 int frame;
 int firstGameFrame = -1;
 int reachedMenu = -1;
+int creditLinkY;
 int pauseFrame = -1;
 int pausedTimer;
 int resumeFrame = -1;
@@ -172,7 +173,7 @@ uint32_t scriptedKeys()
     if (const auto* menu = dynamic_cast<ModeListScene*>(scene))
         return selectOption(*menu, test == "pause" ? "Marathon" : target);
     if (selectedScreen())
-        return target == "Credits" && reachedMenu >= 0 && frame > reachedMenu + 30 ? KEY_B : 0;
+        return target == "Credits" && reachedMenu >= 0 && frame > reachedMenu + 90 ? KEY_B : 0;
     if (auto* menu = dynamic_cast<Tab5OptionsScene*>(scene)) {
         if (menu->selection == 0) return brightness == 60 ? KEY_RIGHT : KEY_DOWN;
         if (menu->selection == 1) return volume == 70 ? KEY_RIGHT : KEY_DOWN;
@@ -453,23 +454,26 @@ void checkFrame()
         }
         if (!selectedScreen()) return;
         if (reachedMenu < 0) reachedMenu = frame;
+        if (const auto* credits = dynamic_cast<CreditsScene*>(scene)) {
+            if (frame == reachedMenu + 30 || frame == reachedMenu + 90) {
+                constexpr std::string_view links[]{"apotris.com", "apotris.com/wiki",
+                                                   "apotris.com/donate", "apotris.com/discord"};
+                for (const auto link : links) {
+                    const auto word = std::find_if(std::begin(credits->wordSprites), std::end(credits->wordSprites),
+                        [&](const auto* sprite) { return sprite->text == link && sprite->sprites[0]->enabled; });
+                    expect(word != std::end(credits->wordSprites), "credits display each URL as text");
+                    if (link == "apotris.com") {
+                        const auto y = (*word)->sprites[0]->y;
+                        if (frame == reachedMenu + 30) creditLinkY = y;
+                        else expect(y < creditLinkY, "the link scrolls up with the credits");
+                    }
+                }
+            }
+            return;
+        }
         if (frame == reachedMenu + 30) {
             expect(std::any_of(pixels.begin(), pixels.end(), [](auto pixel) { return pixel & 0xffff; }),
                    "target menu rendered visible pixels");
-            if (target == "Credits") {
-                // Verify the quiet zone and the upper left finder of every QR code.
-                constexpr int qrLeft[]{62, 114, 166, 218};
-                for (int x : qrLeft) {
-                    const auto pixel = [&](int dx, int dy) {
-                        return pixels[(30 + dy) * tab5hd::width + x + dx] & 0xffff;
-                    };
-                    const int finder = x == qrLeft[3] ? 6 : 8;
-                    expect(pixel(0, 0) == 0xffff && pixel(finder, finder) == 0 &&
-                           pixel(finder + 1, finder + 1) == 0xffff && pixel(finder + 2, finder + 2) == 0,
-                           "Credits renders all four QR codes with clear finder patterns");
-                }
-                return;
-            }
             passed = true;
         }
         return;

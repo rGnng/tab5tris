@@ -6,6 +6,7 @@
 #include "Palette.h"
 
 ScanBlitPtr tab5SelectCoveredBlitter(bool blend);
+void tab5BlitSolid565(uint32_t* dst, uint32_t color, int width, const uint8_t* blend);
 void tab5BlitMosaic(const uint32_t* samples, uint32_t* dst, int first, int end,
                    int size, uint8_t* blend);
 
