@@ -110,7 +110,7 @@ public:
 
     std::string getCurrentOption() override {
         const int reading = battery_ ? tab5GamepadBattery() : tab5GamepadRate();
-        return reading < 0 ? "Unavailable" : std::to_string(reading) + (battery_ ? "%" : " Hz");
+        return reading < 0 ? "N/A" : std::to_string(reading) + (battery_ ? "%" : " Hz");
     }
 
 private:
@@ -133,7 +133,7 @@ public:
             new Tab5NumberElement("Demo Mode", &Tab5Settings::demoDelaySeconds, Tab5Settings::maxDelaySeconds, true),
             new Tab5NumberElement("Demo Sound", &Tab5Settings::demoSoundLevel, tab5tris::maximumSettingLevel),
             new Tab5SwitchElement("Screen Rotation", &Tab5Settings::rotateDisplay, "0 deg", "180 deg"),
-            new Tab5SwitchElement("USB (Next Boot)", &Tab5Settings::usbCompatibility, "High Speed", "Compatibility"),
+            new Tab5SwitchElement("USB (Next Boot)", &Tab5Settings::usbCompatibility, "High Speed", "Compatible"),
             new Tab5SwitchElement("FPS Display", &Tab5Settings::showFps),
             new Tab5SwitchElement("Battery Charging", &Tab5Settings::chargeEnabled),
             new Tab5SwitchElement("Skip High Score Name", &Tab5Settings::skipHighScoreName),

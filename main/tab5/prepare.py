@@ -726,6 +726,16 @@ layout = replace_once(layout, "(movingDirection) * (space + 1) * 8", "movingDire
 layout = replace_once(layout, "startY + 8 * (space + 1) * i", "startY + rowPitch * i")
 layout = replace_once(layout, "(elementMax + 2) * (1 + space) * 8", "(elementMax + 2) * rowPitch")
 list_scene = list_scene[:a] + layout + list_scene[b:]
+a = list_scene.index("void OptionListScene::showPath()")
+list_scene = list_scene[:a] + replace_once(list_scene[a:],
+    """    int wordIndex = MAX_WORD_SPRITES - count - 1;
+
+    wordSprites[wordIndex]->setText(p);""",
+    """    // The compact page uses rows 0–9 and leaves the last two word
+    // sprites for the Settings > Tab5 breadcrumb.
+    const int wordIndex = MAX_WORD_SPRITES - count - (elementMax + 2 > 7 ? 0 : 1);
+
+    wordSprites[wordIndex]->setText(p);""")
 write("scene.cpp", list_scene)
 
 game = (upstream / "source/game.cpp").read_text()

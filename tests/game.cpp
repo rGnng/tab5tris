@@ -495,11 +495,17 @@ void checkFrame()
             if (options->listStart == 0 && !options->moving) {
                 const auto* first = options->labels[0]->sprites[0];
                 const auto* tenth = options->labels[9];
+                const auto* usbLabel = options->labels[6];
+                const auto* usbValue = options->wordSprites[6];
                 expect(tenth && tenth->text == "Skip High Score Name" && tenth->sprites[0]->enabled,
                        "ten Tab5 settings are visible without scrolling");
                 expect(tenth->sprites[0]->y - first->y == 9 * 12 &&
                            tenth->sprites[0]->y + 8 <= options->scrollingText[0]->sprites[0]->y,
                        "all ten rows fit above the footer");
+                expect(options->wordSprites[10]->text == "Settings > Tab5",
+                       "the settings breadcrumb has its own sprite tiles");
+                expect(usbLabel->sprites[0]->x + usbLabel->width + 4 <= usbValue->sprites[0]->x,
+                       "the USB label and value have a readable gap");
                 sawTenTab5Rows = true;
             }
             if (options->listStart == 3 && !options->moving) {
