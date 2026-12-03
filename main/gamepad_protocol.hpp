@@ -17,5 +17,7 @@ constexpr GamepadProtocol gamepadProtocol(uint16_t vendor, uint16_t product)
 
 bool decodeGamepadPacket(GamepadProtocol protocol, const uint8_t* packet, size_t size,
                          uint16_t& keys, int& battery);
+size_t encodeGamepadRumble(GamepadProtocol protocol, unsigned strength, uint8_t sequence,
+                           uint8_t* packet, size_t capacity);
 
 }

@@ -8,5 +8,6 @@ namespace tab5tris {
 esp_err_t startProtocolGamepads();
 GamepadReading readProtocolGamepad();
 bool protocolGamepadConnected();
+void setProtocolGamepadRumble(unsigned strength);
 
 }

@@ -21,6 +21,7 @@
 #include "soft_dip.hpp"
 #include "status_icons.hpp"
 #include "usb_input.hpp"
+#include "usb_gamepad.hpp"
 
 #include "bsp/m5stack_tab5.h"
 #include "esp_cache.h"
@@ -873,8 +874,8 @@ void quit() { running = false; }
 void refreshWindowSize() {}
 void toggleRendering(bool enabled) { rendering = enabled; }
 void initRumble() {}
-void rumbleOutput(uint16_t) {}
-void rumbleStop() {}
+void rumbleOutput(uint16_t strength) { tab5tris::setProtocolGamepadRumble(demo ? 0 : strength); }
+void rumbleStop() { tab5tris::setProtocolGamepadRumble(0); }
 
 std::string getSavefilePath() { return savePath; }
 

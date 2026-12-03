@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "gamepad_protocol.hpp"
 
+#include <algorithm>
+
 #include "keys.hpp"
 
 namespace tab5tris {
@@ -62,6 +64,32 @@ bool decodeGamepadPacket(GamepadProtocol protocol, const uint8_t* packet, size_t
         return true;
     }
     return false;
+}
+
+size_t encodeGamepadRumble(GamepadProtocol protocol, unsigned strength, uint8_t sequence,
+                           uint8_t* packet, size_t capacity)
+{
+    strength = std::min(strength, 8u);
+    if (protocol == GamepadProtocol::XInput && capacity >= 8) {
+        const auto magnitude = uint8_t(strength * 255 / 8);
+        const uint8_t command[]{0, 8, 0, magnitude, magnitude, 0, 0, 0};
+        std::copy_n(command, sizeof(command), packet);
+        return sizeof(command);
+    }
+    if (protocol == GamepadProtocol::Switch && capacity >= 64) {
+        // Approximate eighths of the usable amplitude at 160 and 320 Hz.
+        constexpr uint8_t amplitudes[]{0, 0x22, 0x48, 0x6e, 0x88, 0x9c, 0xae, 0xbc, 0xc8};
+        const auto amplitude = amplitudes[strength];
+        const uint8_t motor[]{0, uint8_t(amplitude | 1), uint8_t(0x40 | ((amplitude & 2) << 6)),
+                              uint8_t(0x40 + amplitude / 4)};
+        std::fill_n(packet, 64, 0);
+        packet[0] = 0x10;
+        packet[1] = sequence & 0x0f;
+        std::copy_n(motor, sizeof(motor), packet + 2);
+        std::copy_n(motor, sizeof(motor), packet + 6);
+        return 64;
+    }
+    return 0;
 }
 
 }

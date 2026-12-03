@@ -83,5 +83,15 @@ int main()
     const uint8_t handshake[]{0x81, 0x02};
     assert(!decodeGamepadPacket(GamepadProtocol::Switch, handshake, sizeof(handshake), held, battery));
     assert(!decodeGamepadPacket(GamepadProtocol::Switch, switchFull, 7, held, battery));
+    uint8_t output[64]{};
+    assert(encodeGamepadRumble(GamepadProtocol::XInput, 8, 0, output, sizeof(output)) == 8);
+    assert(output[0] == 0 && output[1] == 8 && output[3] == 255 && output[4] == 255);
+    assert(encodeGamepadRumble(GamepadProtocol::XInput, 0, 0, output, sizeof(output)) == 8);
+    assert(output[3] == 0 && output[4] == 0);
+    assert(encodeGamepadRumble(GamepadProtocol::Switch, 4, 0x21, output, sizeof(output)) == 64);
+    assert(output[0] == 0x10 && output[1] == 1 && output[3] == 0x89 && output[7] == 0x89);
+    assert(encodeGamepadRumble(GamepadProtocol::Switch, 0, 2, output, sizeof(output)) == 64);
+    assert(output[2] == 0 && output[3] == 1 && output[4] == 0x40 && output[5] == 0x40);
+    assert(encodeGamepadRumble(GamepadProtocol::Switch, 4, 0, output, 63) == 0);
     puts("Keyboard, HID gamepad, XInput and Switch reports passed");
 }

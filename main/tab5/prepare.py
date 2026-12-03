@@ -24,7 +24,7 @@ def replace_once(text, old, new):
 
 
 overlays = {"Tilengine.h", "platform.hpp", "liba_pc.h", "LinkWebRTC.hpp",
-            "sceneAudio.hpp", "sceneColorEditor.hpp", "scene.hpp"}
+            "sceneAudio.hpp", "sceneColorEditor.hpp", "sceneControls.hpp", "scene.hpp"}
 for header in (upstream / "include").iterdir():
     if header.suffix in {".h", ".hpp"} and header.name not in overlays:
         write(header.name, header.read_text(encoding="utf-8", errors="surrogateescape"))
@@ -87,12 +87,12 @@ renderer = replace_once(renderer, "    free(framebuffer);\n", "")
 renderer = replace_once(renderer, "Tile tiles[TILEMAP_SIZE * TILEMAP_SIZE];",
                         "static Tile tiles[TILEMAP_SIZE * TILEMAP_SIZE];")
 renderer = replace_once(renderer, "    onVBlank();\n\n    showFPS();\n\n    TLN_UpdateFrame(0);\n\n    updateWindow(framebuffer);",
-                        "    onVBlank();\n    tab5WaitTick();")
+                        "    onVBlank();\n    rumblePatternLoop();\n    tab5WaitTick();")
 renderer = replace_once(renderer, "TLN_Init(SCREEN_WIDTH, SCREEN_HEIGHT, 4, 128, 0);",
                         "if (!TLN_Init(tab5hd::width, tab5hd::height, 4, 128, 0)) std::abort();\n"
                         "    tab5InitBlend565();\n    tab5ActiveSprites = 0;")
 renderer = 'extern "C" void tab5InitBlend565();\nstatic int tab5ActiveSprites;\n' + renderer
-renderer = '#include "Object.h"\n' + renderer
+renderer = '#include "Object.h"\n#include "rumblePatterns.hpp"\n' + renderer
 start = renderer.index("void deinitialize() {")
 end = renderer.index("\nvoid toggleBG", start)
 renderer = renderer[:start] + """void deinitialize() {
@@ -448,13 +448,12 @@ palette = replace_once(palette, 'color_ptr += sizeof(uint32_t);',
 write("tilengine_palette.c", palette)
 
 
-# Create regular 8x8 glyphs and a compact 3x5 variant from the same face.
+# Create regular 8x8 glyphs. Compact text uses Apotris's designed 3x5 face.
 glyphs = re.findall(r"\{((?:\s*0x[0-9a-fA-F]+\s*,?){8})\}", font.read_text())
 glyphs = [[int(n, 16) for n in re.findall(r"0x[0-9a-fA-F]+", row)] for row in glyphs]
 assert len(glyphs) == 128
 replacement = bytearray()
 widths = []
-small = []
 for code in range(32, 149):
     rows = glyphs[code if code < 127 else ord("?")]
     columns = [x for x in range(8) if any(row & (1 << x) for row in rows)]
@@ -462,19 +461,10 @@ for code in range(32, 149):
     width = max(columns, default=2) - start + 1
     widths.append("{" + f"{start},{width}" + "}")
     if code == 32:
-        small.append("0")
         continue
     for row in rows:
         for x in range(0, 8, 2):
             replacement.append((((row >> x) & 1) << 1) | (((row >> (x + 1)) & 1) << 5))
-    occupied = [y for y, row in enumerate(rows) if row]
-    pixels = 0
-    for y in range(5):
-        for x in range(3):
-            sx = start + x * (width - 1) // 2
-            sy = min(occupied, default=0) + y * (max(occupied, default=0) - min(occupied, default=0)) // 4
-            pixels |= ((rows[sy] >> sx) & 1) << (15 - y * 3 - x)
-    small.append(hex(pixels))
 
 
 def asset(name, contents):
@@ -495,15 +485,49 @@ write("assets.cpp", "".join(assets))
 
 text = (upstream / "source/text.cpp").read_text()
 text = text.replace("&font1tiles_bin[", "&tab5FontTiles()[")
-text = text.replace("font3x5[str[i] - 32]", "tab5SmallGlyph(str[i])")
 text = replace_once(text, "static int allocatedTiles = 0;", """
 static u16 tab5SmallGlyph(unsigned char character) {
-    static constexpr u16 dotGlyphs[] = {""" + ",".join(small[:96]) + """};
     if (character < 32 || character >= 128) return 0;
-    return tab5DotFont() ? dotGlyphs[character - 32] : font3x5[character - 32];
+    return font3x5[character - 32];
 }
 
 static int allocatedTiles = 0;""")
+text = text.replace("font3x5[str[i] - 32]", "tab5SmallGlyph(str[i])")
+text = text.replace("(textArea->endY - textArea->startY));", "(textArea->endY - textArea->startY + 1));")
+text = replace_once(text, "    textArea = new TextArea(tid, startX, startY, endX, endY);",
+                    "    textArea = new TextArea(tid, startX, startY, endX, endY);\n"
+                    "    clearSmallText();")
+text = replace_once(text, "    const bool shadow = (colorIndex == 2);",
+                    "    const bool shadow = (colorIndex == 2);\n"
+                    "    const int columns = textArea->endX - textArea->startX + 1;\n"
+                    "    const int rows = textArea->endY - textArea->startY + 1;")
+text = replace_once(text, """        const int rowSize = (textArea->endX - textArea->startX + 1);
+
+        int counter = 0;
+        for (int j = 0; j < 5; j++) {
+            for (int k = 0; k < 3; k++) {
+                if ((character >> (15 - counter)) & 1)
+                    setTilesetPixel(2,
+                                    textArea->tileId +
+                                        ((y + j + drop) / 8) * rowSize +
+                                        (x + w + k) / 8,
+                                    (x + w + k) % 8, (y + j + drop) % 8,
+                                    colorIndex + 2 * (j > 2) * shadow);
+
+                counter++;
+            }
+        }""", """        for (int row = 0; row < 5; ++row) {
+            const int py = y + row + drop;
+            if (py < 0 || py >= rows * 8) continue;
+            for (int column = 0; column < 3; ++column) {
+                const int px = x + w + column;
+                if (px < 0 || px >= columns * 8) continue;
+                const int bit = 15 - row * 3 - column;
+                if ((character >> bit) & 1)
+                    setTilesetPixel(2, textArea->tileId + (py / 8) * columns + px / 8,
+                                    px % 8, py % 8, colorIndex + 2 * (row > 2) * shadow);
+            }
+        }""")
 a = text.index("const u8 fontWidths[97][2]")
 b = text.index("const u16 font3x5", a)
 dot_widths = "static constexpr u8 tab5DotWidths[97][2] = {" + ",".join(widths[:97]) + "};\n"
@@ -621,6 +645,23 @@ menu = replace_once(menu, ".reset = UNBOUND,", ".reset = KEY_RESET,")
 write("saving.cpp", saving[:start] + menu + saving[end:])
 qr = (upstream / "source/qrcodegen.c").read_text()
 write("qrcodegen.c", replace_once(qr, "void assert(bool success) {}", "#include <assert.h>"))
+
+rumble = (upstream / "source/rumblePatterns.cpp").read_text()
+write("rumble_patterns.cpp", replace_once(rumble,
+    "#if defined(SWITCH) || defined(PORTMASTER) || defined(WEB) || defined(PC) || defined(ANDROID)",
+    "#if defined(SWITCH) || defined(PORTMASTER) || defined(WEB) || defined(PC) || defined(ANDROID) || defined(TAB5)"))
+
+controls = (upstream / "include/sceneControls.hpp").read_text()
+write("sceneControls.hpp", replace_once(controls,
+    "|| defined(ANDROID)\n        list.push_back(new RumbleMenuElement());",
+    "|| defined(ANDROID) || defined(TAB5)\n        list.push_back(new RumbleMenuElement());"))
+controls = (upstream / "source/screenControls.cpp").read_text()
+write("screen_controls.cpp", replace_once(controls,
+    "        RebindElement* el = (RebindElement*)*it;\n\n        el->reset();\n\n        refreshOption = true;",
+    "        if (auto* binding = dynamic_cast<RebindElement*>(*it)) {\n"
+    "            binding->reset();\n"
+    "            refreshOption = true;\n"
+    "        }"))
 
 # Retain the upstream sound effects. Convert them to a single PCM format for
 # the P4 I2S mixer, with offsets in the original SFX enum order.

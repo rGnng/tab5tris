@@ -36,6 +36,8 @@ bool requestedPause;
 bool passed;
 bool leavingOptions;
 int savedPreferences;
+uint16_t lastRumble;
+uint16_t peakRumble;
 uint32_t keys, previousKeys;
 int brightness = 60, volume = 70;
 bool dotFont = true;
@@ -122,6 +124,7 @@ uint32_t selectOption(const SimpleListScene& list, std::string_view option)
 
 uint32_t scriptedKeys()
 {
+    if (test == "small_text" || test == "rumble") return 0;
     if (test == "attract")
         return frame >= 2300 && dynamic_cast<GameScene*>(scene) ? KEY_CONFIRM : 0;
     if (test == "demo_off") return frame == 216 ? KEY_B : 0;
@@ -267,6 +270,36 @@ void checkFrame()
 {
     if (frame == 8)
         expect(dynamic_cast<MainMenuScene*>(scene), "boot opens the main menu without input");
+    if (test == "small_text") {
+        if (frame != 8) return;
+        const auto pixel = [](int tile, int x, int y) {
+            return *TLN_GetTilesetPtr(tilesets[2], tile, x * tab5hd::scale, y * tab5hd::scale);
+        };
+        setSmallTextArea(220, 1, 1, 1, 2);
+        clearTiles(2, 222, 1);
+        setTilesetPixel(2, 222, 0, 0, 5);
+        aprints("aa", 4, 8, 2);
+        aprints("H", 0, 16, 2);
+        expect(pixel(221, 4, 0) == 0 && pixel(221, 5, 1) == 2 && pixel(221, 4, 2) == 2,
+               "Dot Matrix mode uses the compact font's designed glyphs");
+        expect(pixel(222, 0, 0) == 5 && pixel(222, 1, 1) == 0, "compact text stays inside its area");
+        clearSmallText();
+        expect(pixel(221, 5, 1) == 0 && pixel(222, 0, 0) == 5, "clear covers the last allocated row only");
+        resetSmallText();
+        passed = true;
+        return;
+    }
+    if (test == "rumble") {
+        if (frame == 8) {
+            savefile->settings.rumbleStrength = 8;
+            TestRumbleElement testPattern;
+            testPattern.action();
+        } else if (frame == 32) {
+            expect(peakRumble == 5 && lastRumble == 0, "the test pulse runs at its gameplay strength and stops");
+            passed = true;
+        }
+        return;
+    }
     if (test == "demo_off") {
         if (scene)
             expect(dynamic_cast<MainMenuScene*>(scene), "demo off and Back leave the main menu active");
@@ -424,8 +457,12 @@ void quit()
 void refreshWindowSize() {}
 void toggleRendering(bool) {}
 void initRumble() {}
-void rumbleOutput(uint16_t) {}
-void rumbleStop() {}
+void rumbleOutput(uint16_t strength)
+{
+    lastRumble = strength;
+    peakRumble = std::max(peakRumble, strength);
+}
+void rumbleStop() { lastRumble = 0; }
 void loadSavefile() { savefile = new Save{}; }
 void saveSavefile() {}
 std::string getSavefilePath() { return {}; }
