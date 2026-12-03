@@ -21,7 +21,8 @@ ctest --test-dir build/host-tests --output-on-failure
 | Rendering and attract mode | Check reference RGB565 pixels for the main menu, attract mode, and Zone flashes. Verify direct menu startup, demo-off behavior, and the return from attract mode. |
 | Keyboard and controller | Decode keyboard and controller reports, hats, extra buttons, battery telemetry, and malformed reports. Check Switch-compatible and XInput rumble packets and the playback and stop of an Apotris test pattern. |
 | Compact text | Check the designed small glyphs in Dot Matrix mode, clipping at the text-area edges, and clearing the last row. |
-| Soft DIP | Drive the actual menu against test storage. Check touch in both orientations, keyboard and gamepad entry, continuation inputs, Button Test, save and reload, cancel, and the default charging behavior with older records. |
+| Soft DIP | Drive the actual menu against test storage. Check touch in both orientations, keyboard and gamepad entry, continuation inputs, Button Test, save and reload, cancel, mute on first boot, and defaults for older records. |
+| High scores | Save score-based, timed, graded, and Death rankings without names. Check that the scoreboard hides names while preserving scores and shows existing names when the switch is off. |
 | Tablet battery | Feed the actual monitor emulated INA226 reads for absent, charging, idle, discharging, and stale ADC states. Check qualification and percentage. |
 
 Add deterministic cases as regressions are found. Good next cases include rotation kicks and T-spins, top-out and restart, alternate mode rules, remapping, replay playback, and save migrations. A seeded input run should report its seed and the first failing tick. Keep pixel checks tied to known fixtures so an art change can be reviewed independently of a rule change.

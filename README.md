@@ -53,12 +53,13 @@ The power-on self-test displays DSI refresh, frame pacing, and USB status before
 Tap **Soft DIP**, press **X** on the keyboard, or press **Select** on the gamepad to open the startup settings. Use the arrow keys or D-pad to navigate and Enter or the gamepad's confirm button to select. **Save and Continue** saves the settings on the Tab5.
 
 - **Demo Mode** controls how long the main menu can sit idle before attract mode starts. The default is 10 seconds. Turn it off to keep the menu active.
-- **Demo Sound** scales attract-mode sound effects from Off to 100% of the current game sound level.
+- **Demo Sound** scales attract-mode sound effects from Off to 100% of the current game sound level. The default is Off.
 - **Screen Rotation** selects 0° or 180°. The default of 180° places the ¼-inch mounting thread at the bottom.
 - **USB Mode** selects full/low-speed compatibility or high speed on the next boot.
 - **FPS Display** toggles the overlay with presented game FPS and panel refresh.
 - **Auto Skip Self-Test** advances automatically after the test. With it off, tap Continue or press any key or button other than X on the keyboard or Select on the gamepad.
 - **Battery Charging** enables the Tab5 charger in 500 mA mode. Charging is on by default, and **Save and Continue** applies the setting.
+- **Skip High Score Name** records scores without asking for a name and hides names on scoreboards. It’s off by default.
 - **Button Test** displays live keyboard and gamepad inputs. Tap Back or hold Esc or Start for one second to return.
 
 The main menu shows an estimated percentage and a dot-matrix charging icon when a Tab5 battery is installed. During play the battery indicator appears at 20% or below. The estimate uses pack voltage, and the charging icon reflects measured current into the pack. [M5Stack Tab5 hardware](https://docs.m5stack.com/en/core/Tab5) · [mpdtab5 battery control and monitoring](https://github.com/rGnng/mpdtab5/blob/cb70a7d1bbf4959a3517ad19098a34c19047c6bb/firmware/README.md)

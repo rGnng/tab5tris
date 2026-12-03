@@ -46,13 +46,13 @@ constexpr Button continueButton{582, 590, 250, 62};
 constexpr Button testButton{74, 552, 260, 60};
 constexpr Button saveButton{620, 552, 360, 60};
 constexpr Button cancelButton{996, 552, 210, 60};
-enum Setting { DemoDelay, DemoSound, Rotation, UsbMode, Fps, AutoAdvance, Charging, Test, Save, Cancel };
+enum Setting { DemoDelay, DemoSound, Rotation, UsbMode, Fps, AutoAdvance, Charging, SkipHighScoreName, Test, Save, Cancel };
 constexpr std::string_view labels[]{
     "DEMO MODE", "DEMO SOUND", "SCREEN ROTATION", "USB MODE (NEXT BOOT)",
-    "FPS DISPLAY", "AUTO SKIP SELF-TEST", "BATTERY CHARGING",
+    "FPS DISPLAY", "AUTO SKIP SELF-TEST", "BATTERY CHARGING", "SKIP HIGH SCORE NAME",
 };
 
-constexpr int rowTop(int row) { return 125 + 56 * row; }
+constexpr int rowTop(int row) { return 125 + 52 * row; }
 Button minusButton(int row) { return {620, rowTop(row), 90, 46}; }
 Button valueButton(int row) { return {728, rowTop(row), 334, 46}; }
 Button plusButton(int row) { return {1080, rowTop(row), 90, 46}; }
@@ -62,7 +62,7 @@ uint32_t encode(const SoftDipSettings& settings)
     return uint32_t(settings.demoDelaySeconds) | (uint32_t(settings.demoSoundLevel) << 10) |
            (uint32_t(settings.rotateDisplay) << 17) | (uint32_t(settings.usbCompatibility) << 18) |
            (uint32_t(settings.showFps) << 19) | (uint32_t(settings.autoAdvance) << 20) |
-           (uint32_t(!settings.chargeEnabled) << 21);
+           (uint32_t(!settings.chargeEnabled) << 21) | (uint32_t(settings.skipHighScoreName) << 22);
 }
 
 esp_err_t saveSoftDip(uint32_t packed)
@@ -90,10 +90,10 @@ void drawMenu(Display& display, const SoftDipSettings& settings, int focus, bool
         settings.rotateDisplay ? "180 DEG" : "0 DEG",
         settings.usbCompatibility ? "COMPATIBILITY" : "HIGH SPEED",
         settings.showFps ? "ON" : "OFF", settings.autoAdvance ? "ON" : "OFF",
-        settings.chargeEnabled ? "ON" : "OFF",
+        settings.chargeEnabled ? "ON" : "OFF", settings.skipHighScoreName ? "ON" : "OFF",
     };
     static_assert(std::size(values) == std::size(labels));
-    for (int row = DemoDelay; row <= Charging; ++row) {
+    for (int row = DemoDelay; row < Test; ++row) {
         canvas.text(74, rowTop(row) + 12, 3, focus == row ? gold : paper, labels[row]);
         valueButton(row).draw(canvas, values[row], focus == row);
         if (row <= DemoSound) {
@@ -233,7 +233,7 @@ SoftDipSettings loadSoftDip()
     nvs_close(handle);
     const int seconds = packed & 1023;
     const int volume = (packed >> 10) & 127;
-    if (err == ESP_OK && !(packed >> 22) && seconds <= SoftDipSettings::maxDelaySeconds && volume <= 100) {
+    if (err == ESP_OK && !(packed >> 23) && seconds <= SoftDipSettings::maxDelaySeconds && volume <= 100) {
         settings.demoDelaySeconds = seconds;
         settings.demoSoundLevel = volume;
         settings.rotateDisplay = packed & (1u << 17);
@@ -242,6 +242,7 @@ SoftDipSettings loadSoftDip()
         settings.autoAdvance = packed & (1u << 20);
         // Older records have this bit clear and use the enabled default.
         settings.chargeEnabled = !(packed & (1u << 21));
+        settings.skipHighScoreName = packed & (1u << 22);
     }
     return settings;
 }
@@ -307,11 +308,11 @@ esp_err_t openSoftDip(Display& display, BootControls& controls, SoftDipSettings&
             const auto result = oldDraft == encode(settings) ? ESP_OK : saveSoftDip(oldDraft);
             if (result == ESP_OK) {
                 settings = draft;
-                ESP_LOGI(tag, "Saved demo %d s, demo volume %d%%, rotation %d, USB %s, FPS %s, auto skip %s, charging %s",
+                ESP_LOGI(tag, "Saved demo %d s, demo volume %d%%, rotation %d, USB %s, FPS %s, auto skip %s, charging %s, skip high score name %s",
                          settings.demoDelaySeconds, settings.demoSoundLevel, settings.rotateDisplay ? 180 : 0,
                          settings.usbCompatibility ? "compatibility" : "high speed",
                          settings.showFps ? "on" : "off", settings.autoAdvance ? "on" : "off",
-                         settings.chargeEnabled ? "on" : "off");
+                         settings.chargeEnabled ? "on" : "off", settings.skipHighScoreName ? "on" : "off");
                 return ESP_OK;
             }
             ESP_LOGW(tag, "Save failed (%s)", esp_err_to_name(result));
@@ -319,7 +320,7 @@ esp_err_t openSoftDip(Display& display, BootControls& controls, SoftDipSettings&
         }
 
         focus = std::clamp(focus + !!(pressed & Down) - !!(pressed & Up), int{DemoDelay}, int{Cancel});
-        for (int row = DemoDelay; row <= Charging; ++row) {
+        for (int row = DemoDelay; row < Test; ++row) {
             if (valueButton(row).tapped(input) ||
                 (row <= DemoSound && (minusButton(row).tapped(input) || plusButton(row).tapped(input))))
                 focus = row;
@@ -334,7 +335,7 @@ esp_err_t openSoftDip(Display& display, BootControls& controls, SoftDipSettings&
             repeatAt = now + 75'000;
         }
         if (focus <= DemoSound) step += plusButton(focus).tapped(input) - minusButton(focus).tapped(input);
-        const bool toggle = input.confirm() || (focus <= Charging && valueButton(focus).tapped(input));
+        const bool toggle = input.confirm() || (focus < Test && valueButton(focus).tapped(input));
         switch (focus) {
         case DemoDelay: adjustNumber(draft.demoDelaySeconds, lastDelay, step, SoftDipSettings::maxDelaySeconds, toggle); break;
         case DemoSound: adjustNumber(draft.demoSoundLevel, lastVolume, step, 100, toggle); break;
@@ -343,6 +344,7 @@ esp_err_t openSoftDip(Display& display, BootControls& controls, SoftDipSettings&
         case Fps: if (step || toggle) draft.showFps = !draft.showFps; break;
         case AutoAdvance: if (step || toggle) draft.autoAdvance = !draft.autoAdvance; break;
         case Charging: if (step || toggle) draft.chargeEnabled = !draft.chargeEnabled; break;
+        case SkipHighScoreName: if (step || toggle) draft.skipHighScoreName = !draft.skipHighScoreName; break;
         case Test: if (step > 0) focus = Save; break;
         case Save: if (step) focus += step; break;
         case Cancel: if (step < 0) focus = Save; break;

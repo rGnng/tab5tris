@@ -1,6 +1,7 @@
 """Generate the Tab5 build inputs from the pinned Apotris source."""
 import array
 import re
+from textwrap import indent
 import wave
 import sys
 from pathlib import Path
@@ -730,6 +731,36 @@ write("saving.cpp", saving[:start] + menu + saving[end:])
 
 game_menus = (upstream / "source/menus.cpp").read_text()
 game_menus = '#include "game_settings.hpp"\n' + game_menus
+old_name_input = """std::string name = nameInput(i);
+
+for (int j = 0; j < 8; j++)
+    savefile->latestName[j] = ' ';
+
+for (int j = 0; j < name.size(); j++)
+    savefile->latestName[j] = name.at(j);
+"""
+for spaces, expected in ((8, 1), (12, 2)):
+    padding = " " * spaces
+    old = "\n" + indent(old_name_input, padding)
+    copy_name = '\n' + padding + 'strncpy(board.entries[i].name, name.c_str(), 9);\n'
+    if game_menus.count(old) != expected or game_menus.count(copy_name) != expected:
+        raise ValueError("Upstream changed high score name entry")
+    game_menus = game_menus.replace(old, "\n" + padding + "enterRecordName(board.entries[i], i);\n")
+    game_menus = game_menus.replace(copy_name, "")
+game_menus = replace_once(game_menus, "// dir 1 is ascending, -1 is descending", """static void enterRecordName(SaveEntry& entry, int place) {
+    std::memset(entry.name, 0, sizeof(entry.name));
+    if (tab5SkipHighScoreName())
+        return;
+
+    const auto name = nameInput(place);
+    const size_t length = std::min(name.size(), sizeof(entry.name) - 1);
+    std::memcpy(entry.name, name.data(), length);
+    std::memset(savefile->latestName, ' ', sizeof(savefile->latestName) - 1);
+    std::memcpy(savefile->latestName, name.data(), length);
+    savefile->latestName[sizeof(savefile->latestName) - 1] = 0;
+}
+
+// dir 1 is ascending, -1 is descending""")
 game_menus = replace_once(game_menus, """                    if (previousSettings != nullptr)
                         *previousSettings = savefile->settings;
                     saveSavefile();
@@ -745,6 +776,14 @@ game_menus = replace_once(game_menus, """                    if (previousSetting
                     naprint(
                         saved ? "Graphics Saved!" : "Could not save",""")
 write("game_menus.cpp", game_menus)
+
+play_options = (upstream / "source/screenPlayOptions.cpp").read_text()
+play_options = replace_once(play_options, '                posprintf(buff, "%d. %.8s", i + 1, board->entries[i].name);',
+                            '                if (tab5SkipHighScoreName())\n'
+                            '                    posprintf(buff, "%d.", i + 1);\n'
+                            '                else\n'
+                            '                    posprintf(buff, "%d. %.8s", i + 1, board->entries[i].name);')
+write("screen_play_options.cpp", play_options)
 qr = (upstream / "source/qrcodegen.c").read_text()
 write("qrcodegen.c", replace_once(qr, "void assert(bool success) {}", "#include <assert.h>"))
 

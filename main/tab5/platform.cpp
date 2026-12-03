@@ -383,6 +383,7 @@ esp_err_t runApotris(Display& panel, const SoftDipSettings& settings)
 
 int tab5DemoDelayFrames() { return softDip.demoDelaySeconds * 60; }
 int tab5DemoSoundLevel() { return softDip.demoSoundLevel; }
+bool tab5SkipHighScoreName() { return softDip.skipHighScoreName; }
 
 void tab5WaitTick()
 {

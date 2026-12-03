@@ -12,7 +12,7 @@ struct SoftDipSettings {
     static constexpr int maxDelaySeconds = 999;
 
     int demoDelaySeconds = defaultDelaySeconds;
-    int demoSoundLevel = 100;
+    int demoSoundLevel = 0;
     bool rotateDisplay = defaultDisplayRotation == 180;
 #ifdef CONFIG_TAB5TRIS_USB_FULL_LOW_SPEED
     bool usbCompatibility = true;
@@ -26,6 +26,7 @@ struct SoftDipSettings {
 #endif
     bool autoAdvance = true;
     bool chargeEnabled = true;
+    bool skipHighScoreName = false;
 };
 
 struct BootInput {

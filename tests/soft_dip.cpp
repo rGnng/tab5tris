@@ -62,6 +62,7 @@ int main() {
     Display display;
     auto settings = loadSoftDip();
     assert(settings.demoDelaySeconds == 10 && settings.autoAdvance && settings.rotateDisplay && settings.chargeEnabled);
+    assert(!settings.skipHighScoreName && settings.demoSoundLevel == 0);
     press(RotateClockwise);
     auto input=controls.poll(esp_timer_get_time());
     assert(wantsSoftDip(input) && !wantsContinue(input));
@@ -78,11 +79,13 @@ int main() {
 
     press(Play);
     press(Down);
-    press(Left);
-    press(Down);
     press(Right);
     press(Down);
     press(Right);
+    press(Down);
+    press(Right);
+    press(Down);
+    press(Play);
     press(Down);
     press(Play);
     press(Down);
@@ -97,18 +100,19 @@ int main() {
     press(Play);
     assert(openSoftDip(display, controls, settings)==ESP_OK);
     assert(events.empty() && testerRendered && commits==1);
-    assert(settings.demoDelaySeconds==0 && settings.demoSoundLevel==99);
+    assert(settings.demoDelaySeconds==0 && settings.demoSoundLevel==1);
     assert(!settings.rotateDisplay && !settings.usbCompatibility && settings.showFps && !settings.autoAdvance);
-    assert(!settings.chargeEnabled);
+    assert(!settings.chargeEnabled && settings.skipHighScoreName);
     const auto saved=loadSoftDip();
-    assert(saved.demoDelaySeconds==0 && saved.demoSoundLevel==99);
+    assert(saved.demoDelaySeconds==0 && saved.demoSoundLevel==1);
     assert(!saved.rotateDisplay && !saved.usbCompatibility && saved.showFps && !saved.autoAdvance);
-    assert(!saved.chargeEnabled);
-    // The same settings encoded by a prior release default to charging on.
+    assert(!saved.chargeEnabled && saved.skipHighScoreName);
+    // Older records have neither the charging opt-out nor the anonymous score bit.
     const auto newRecord = stored;
-    stored &= ~(1u << 21);
+    stored &= ~((1u << 21) | (1u << 22));
     const auto legacy = loadSoftDip();
-    assert(legacy.chargeEnabled && legacy.demoDelaySeconds == 0 && legacy.showFps);
+    assert(legacy.chargeEnabled && !legacy.skipHighScoreName && legacy.demoDelaySeconds == 0 && legacy.showFps);
+    assert(legacy.demoSoundLevel == 1);
     stored = newRecord;
 
     displayRotation=0;
@@ -120,10 +124,13 @@ int main() {
     press(Pause);
     assert(openSoftDip(display, controls, settings)==ESP_OK);
     assert(settings.demoDelaySeconds==0 && commits==1);
-    tap(900, 480);
+    tap(900, 455);
+    events.push_back({});
+    tap(900, 510);
     events.push_back({});
     tap(820, 580);
     assert(openSoftDip(display, controls, settings)==ESP_OK);
     assert(settings.chargeEnabled && loadSoftDip().chargeEnabled && commits==2);
+    assert(!settings.skipHighScoreName && !loadSoftDip().skipHighScoreName);
     puts("Soft DIP input, touch at both rotations, save/reload, Button Test, and cancel passed");
 }

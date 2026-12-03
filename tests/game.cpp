@@ -28,12 +28,17 @@
 #include <string_view>
 #include <vector>
 
+int onRecord();
+
 namespace {
 std::string_view test, target;
 int frame;
 int firstGameFrame = -1;
 int reachedMenu = -1;
 int creditLinkY;
+int scoreBoardFrame = -1;
+int progressSaves;
+bool skipHighScoreName;
 int pauseFrame = -1;
 int pausedTimer;
 int resumeFrame = -1;
@@ -171,7 +176,7 @@ uint32_t scriptedKeys()
         return selectOption(*menu, "Play");
     }
     if (const auto* menu = dynamic_cast<ModeListScene*>(scene))
-        return selectOption(*menu, test == "pause" ? "Marathon" : target);
+        return selectOption(*menu, test == "pause" || test == "high_scores" ? "Marathon" : target);
     if (selectedScreen())
         return target == "Credits" && reachedMenu >= 0 && frame > reachedMenu + 90 ? KEY_B : 0;
     if (auto* menu = dynamic_cast<Tab5OptionsScene*>(scene)) {
@@ -184,8 +189,10 @@ uint32_t scriptedKeys()
     if (const auto* menu = dynamic_cast<SettingsScene*>(scene))
         return leavingOptions ? KEY_B : selectOption(*menu, test == "options" ? "Tab5" : target);
 
-    if (dynamic_cast<PlayOptionScene*>(scene))
+    if (const auto* menu = dynamic_cast<PlayOptionScene*>(scene)) {
+        if (test == "high_scores" && (menu->onScore || menu->movingScore)) return 0;
         return KEY_CONFIRM;
+    }
     if (!dynamic_cast<GameScene*>(scene) || game->inGameTimer < 12) return 0;
     if (test == "pause") {
         if (!requestedPause) {
@@ -293,6 +300,57 @@ void checkFrame()
 {
     if (frame == 8)
         expect(dynamic_cast<MainMenuScene*>(scene), "boot opens the main menu without input");
+    if (test == "high_scores") {
+        if (frame == 8) {
+            skipHighScoreName = true;
+            auto& boards = savefile->boards;
+            auto& oldRecord = boards.marathon[0].entries[0];
+            oldRecord.value = 100;
+            std::strcpy(oldRecord.name, "ALICE");
+            std::strcpy(savefile->latestName, "ALICE   ");
+
+            using namespace BlockEngine;
+            const struct {
+                Modes mode;
+                EntryBoard& board;
+                int value;
+            } records[]{
+                {MARATHON, boards.marathon[0], 200}, {SPRINT, boards.sprint[0], 300},
+                {MASTER, boards.master[0], 300}, {DEATH, boards.death[0], 300},
+            };
+            const auto savesBefore = progressSaves;
+            for (const auto& record : records) {
+                Game result(record.mode, 12345, false);
+                game = &result;
+                game->score = 200;
+                game->won = 1;
+                game->grade = 5;
+                game->level = 400;
+                gameSeconds = 300;
+                expect(onRecord() == 0 && record.board.entries[0].value == record.value &&
+                       record.board.entries[0].name[0] == '\0', "the ranking saves without a name prompt");
+            }
+            game = nullptr;
+            expect(progressSaves == savesBefore + 4, "anonymous records use the normal progress save");
+            expect(boards.master[0].entries[0].grade == 5 && hasDeathLevel(boards.death[0].entries[0].grade),
+                   "anonymous records preserve ranking information");
+            expect(std::string_view(savefile->latestName) == "ALICE   ", "the remembered name is preserved");
+        }
+        if (const auto* menu = dynamic_cast<PlayOptionScene*>(scene); menu && menu->onScore) {
+            if (scoreBoardFrame < 0) scoreBoardFrame = frame;
+            if (frame == scoreBoardFrame + 24) {
+                expect(menu->labels[0]->text == "1." && menu->labels[1]->text == "2." &&
+                       menu->wordSprites[0]->text == "200" && menu->wordSprites[1]->text == "100",
+                       "the scoreboard hides both new and existing names and shows the scores");
+                skipHighScoreName = false;
+            } else if (frame == scoreBoardFrame + 25) {
+                expect(menu->labels[1]->text == "2. ALICE" && menu->wordSprites[1]->text == "100",
+                       "disabling the switch shows existing names again");
+                passed = true;
+            }
+        }
+        return;
+    }
     if (test == "settings_nvs") {
         if (frame == 8)
             expect(settingsBlob.empty() && savefile->settings.das == 11, "defaults load without microSD or NVS");
@@ -512,7 +570,8 @@ const u8* tab5FontTiles() { return dotFont ? tab5_dot_font_bin : font1tiles_bin;
 void tab5SetDotFont(bool enabled) { dotFont = enabled; loadTiles(2, 1, tab5FontTiles(), font1tiles_bin_size / 32); }
 void tab5SavePreferences() { ++savedPreferences; }
 int tab5DemoDelayFrames() { return test == "attract" ? 600 : 0; }
-int tab5DemoSoundLevel() { return 100; }
+int tab5DemoSoundLevel() { return 0; }
+bool tab5SkipHighScoreName() { return skipHighScoreName; }
 int tab5GamepadRate() { return test == "options" ? 125 : -1; }
 int tab5GamepadBattery() { return test == "options" ? 75 : -1; }
 void tab5RenderStart() {}
@@ -572,7 +631,7 @@ void loadSavefile()
     savefile->customSkins[0].board.data[0] = 0x12121212;
     savefile->customPalettes[0][0][0] = 0x001f;
 }
-void saveSavefile() {}
+void saveSavefile() { ++progressSaves; }
 std::string getSavefilePath() { return {}; }
 
 esp_err_t nvs_open(const char* ns, int mode, nvs_handle_t* handle)
