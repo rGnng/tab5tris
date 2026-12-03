@@ -17,8 +17,9 @@
 #include "def.h"
 #include "scene.hpp"
 #include "battery.hpp"
+#include "board_power.hpp"
+#include "button_test.hpp"
 #include "display.hpp"
-#include "soft_dip.hpp"
 #include "status_icons.hpp"
 #include "usb_input.hpp"
 #include "usb_gamepad.hpp"
@@ -54,7 +55,7 @@ constexpr const char* preferencesNamespace = "apotris_tab5";
 constexpr int stripLines = 8;
 constexpr int outputScale = tab5tris::screenWidth / tab5hd::width;
 bool flipLandscape;
-tab5tris::SoftDipSettings softDip;
+tab5tris::Tab5Settings deviceSettings;
 constexpr int hudTop = 8;
 constexpr int hudHeight = 50;
 constexpr int statusLeft = 16;
@@ -94,6 +95,7 @@ std::bitset<stripsPerBand> dirtyStrips[2][bandsPerFrame][blocksPerStrip];
 int64_t outputTime;
 int64_t renderStarted;
 int64_t rasterDone;
+bool resetFrameSample;
 std::atomic<bool> transferPending;
 std::atomic<int> publishedBands;
 TaskHandle_t gameTask;
@@ -105,6 +107,15 @@ extern "C" int tab5MosaicHeight;
 #endif
 void renderFrame();
 void displayWorker(void*);
+
+void invalidateScanout()
+{
+    for (auto& buffer : dirtyStrips)
+        for (auto& band : buffer)
+            for (auto& column : band)
+                column.set();
+    for (auto& previous : drawnHud) previous = {};
+}
 
 class ScanoutCopy {
 public:
@@ -341,11 +352,11 @@ void loadApotrisPreferences()
     nvs_close(prefs);
 }
 
-esp_err_t runApotris(Display& panel, const SoftDipSettings& settings)
+esp_err_t runApotris(Display& panel, const Tab5Settings& settings)
 {
     display = &panel;
     flipLandscape = settings.rotateDisplay;
-    softDip = settings;
+    deviceSettings = settings;
     tab5SetBrightness(brightness);
     storage = bsp_sdcard_mount() == ESP_OK;
     esp_timer_create_args_t clock{};
@@ -373,16 +384,16 @@ esp_err_t runApotris(Display& panel, const SoftDipSettings& settings)
         return ESP_ERR_NO_MEM;
     ESP_LOGI("apotris", "Starting Apotris %s", APOTRIS_VERSION);
     ESP_LOGI("apotris", "Demo delay %d s, demo sound level %d, rotation %d, FPS overlay %s",
-             softDip.demoDelaySeconds, softDip.demoSoundLevel, displayRotation,
-             softDip.showFps ? "on" : "off");
+             deviceSettings.demoDelaySeconds, deviceSettings.demoSoundLevel, displayRotation,
+             deviceSettings.showFps ? "on" : "off");
     down = nativeKeys(takeKeyboard().keys.held | readGamepad().keys.held);
     return apotrisMain() == 0 ? ESP_OK : ESP_FAIL;
 }
 }
 
-int tab5DemoDelayFrames() { return softDip.demoDelaySeconds * 60; }
-int tab5DemoSoundLevel() { return softDip.demoSoundLevel; }
-bool tab5SkipHighScoreName() { return softDip.skipHighScoreName; }
+int tab5DemoDelayFrames() { return deviceSettings.demoDelaySeconds * 60; }
+int tab5DemoSoundLevel() { return deviceSettings.demoSoundLevel; }
+bool tab5SkipHighScoreName() { return deviceSettings.skipHighScoreName; }
 
 void tab5WaitTick()
 {
@@ -524,8 +535,9 @@ void sampleHud(const tab5tris::Scanout& scanout, bool mainMenu, bool playing)
     hud.controllerLow = playing && gamepadBattery >= 0 && gamepadBattery <= lowControllerBatteryPercent;
     hud.controllerBattery = hud.usb.gamepad || hud.controllerLow ? gamepadBattery : -1;
     hud.font = tab5FontTiles();
-    if (softDip.showFps) {
-        static auto sample = scanout;
+    if (deviceSettings.showFps) {
+        static tab5tris::Scanout sample;
+        if (hud.panelTenths < 0) sample = scanout;
         hud.panelTenths = std::lround(scanout.refreshHz() * 10);
         const auto elapsed = scanout.latestUs - sample.latestUs;
         if (elapsed >= 500'000) {
@@ -533,11 +545,19 @@ void sampleHud(const tab5tris::Scanout& scanout, bool mainMenu, bool playing)
             hud.fpsTenths = (presented * 10'000'000LL + elapsed / 2) / elapsed;
             sample = scanout;
         }
+    } else {
+        hud.fpsTenths = hud.panelTenths = -1;
     }
 }
 
 void renderFrame()
 {
+    if (flipLandscape != deviceSettings.rotateDisplay) {
+        // The previous transfer is complete. Update both rendering paths together.
+        flipLandscape = deviceSettings.rotateDisplay;
+        tab5tris::displayRotation = flipLandscape ? 180 : 0;
+        invalidateScanout();
+    }
     renderStarted = esp_timer_get_time();
     outputTime = 0;
     const bool playing = dynamic_cast<GameScene*>(scene) != nullptr;
@@ -577,7 +597,8 @@ void recordFrames(int64_t now, int64_t copyTime, size_t copied, const tab5tris::
     static uint64_t bytesWritten;
     static unsigned submitted;
     static const char* lastScene;
-    if (renderScene != lastScene) {
+    if (renderScene != lastScene || resetFrameSample) {
+        resetFrameSample = false;
         lastScene = renderScene;
         sampleStart = now;
         sampleBoundary = scanout.boundaries;
@@ -855,6 +876,9 @@ void tab5SetDotFont(bool enabled)
 
 void tab5SavePreferences()
 {
+    const auto deviceResult = tab5tris::saveTab5Settings(deviceSettings);
+    if (deviceResult != ESP_OK)
+        ESP_LOGW("apotris", "Couldn't save device settings: %s", esp_err_to_name(deviceResult));
     const uint32_t packed = packPreferences();
     if (packed == savedPreferences) return;
     nvs_handle_t prefs;
@@ -866,6 +890,32 @@ void tab5SavePreferences()
     }
     if (err == ESP_OK) savedPreferences = packed;
     else ESP_LOGW("apotris", "Couldn't save Tab5 settings: %s", esp_err_to_name(err));
+}
+
+const tab5tris::Tab5Settings& tab5Settings() { return deviceSettings; }
+
+bool tab5ApplySettings(const tab5tris::Tab5Settings& settings)
+{
+    if (settings.chargeEnabled != deviceSettings.chargeEnabled &&
+        tab5tris::setBatteryCharging(settings.chargeEnabled) != ESP_OK) return false;
+    deviceSettings = settings;
+    return true;
+}
+
+void tab5ButtonTest()
+{
+    while (transferPending.load(std::memory_order_acquire) || !display->ready())
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(30));
+    const auto result = tab5tris::runButtonTest(*display);
+    if (result != ESP_OK)
+        ESP_LOGW("apotris", "Button Test stopped: %s", esp_err_to_name(result));
+    invalidateScanout();
+    // Resume the game clock and discard inputs consumed by the diagnostic.
+    startTime = frameNumber = 0;
+    resetFrameSample = true;
+    hud.fpsTenths = hud.panelTenths = -1;
+    down = nativeKeys(tab5tris::takeKeyboard().keys.held | tab5tris::readGamepad().keys.held);
+    hit = released = 0;
 }
 
 void windowInit() {}

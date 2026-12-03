@@ -34,6 +34,73 @@ public:
     }
 };
 
+class Tab5NumberElement : public Tab5SettingElement {
+public:
+    Tab5NumberElement(const char* label, int tab5tris::Tab5Settings::* field, int maximum, bool seconds = false)
+        : label_(label), field_(field), maximum_(maximum), seconds_(seconds) {}
+
+    std::string getLabel() override { return label_; }
+
+    std::string getCurrentOption() override {
+        const int value = tab5Settings().*field_;
+        if (seconds_) return value == 0 ? "Off" : std::to_string(value) + " s";
+        return std::to_string(value);
+    }
+
+    void action(int direction) override {
+        auto settings = tab5Settings();
+        int& value = settings.*field_;
+        const int next = std::clamp(value + direction, 0, maximum_);
+        if (next == value) return;
+        value = next;
+        if (tab5ApplySettings(settings)) sfx(SFX_MENUMOVE);
+    }
+
+private:
+    const char* label_;
+    int tab5tris::Tab5Settings::* field_;
+    int maximum_;
+    bool seconds_;
+};
+
+class Tab5SwitchElement : public Tab5SettingElement {
+public:
+    Tab5SwitchElement(const char* label, bool tab5tris::Tab5Settings::* field,
+                      const char* off = "Off", const char* on = "On")
+        : label_(label), field_(field), off_(off), on_(on) {}
+
+    std::string getLabel() override { return label_; }
+    std::string getCurrentOption() override { return tab5Settings().*field_ ? on_ : off_; }
+    void action(int direction) override { set(direction > 0); }
+    bool action() override {
+        set(!(tab5Settings().*field_));
+        return false;
+    }
+
+private:
+    void set(bool enabled) {
+        auto settings = tab5Settings();
+        if (settings.*field_ == enabled) return;
+        settings.*field_ = enabled;
+        if (tab5ApplySettings(settings)) sfx(SFX_MENUMOVE);
+    }
+
+    const char* label_;
+    bool tab5tris::Tab5Settings::* field_;
+    const char* off_;
+    const char* on_;
+};
+
+class Tab5ButtonTestElement : public Element {
+public:
+    std::string getLabel() override { return "Button Test"; }
+    bool action() override {
+        sfx(SFX_MENUCONFIRM);
+        tab5ButtonTest();
+        return false;
+    }
+};
+
 class Tab5ControllerStatus : public Element {
 public:
     explicit Tab5ControllerStatus(bool battery) : battery_(battery) {}
@@ -56,8 +123,22 @@ public:
 
     std::list<Element*> getElementList() override {
         using tab5tris::LevelSetting;
-        return {new Tab5LevelElement(LevelSetting::Brightness), new Tab5LevelElement(LevelSetting::Volume),
-                new Tab5FontElement(), new Tab5ControllerStatus(false), new Tab5ControllerStatus(true)};
+        using tab5tris::Tab5Settings;
+        return {
+            new Tab5LevelElement(LevelSetting::Brightness),
+            new Tab5LevelElement(LevelSetting::Volume),
+            new Tab5FontElement(),
+            new Tab5NumberElement("Demo Mode", &Tab5Settings::demoDelaySeconds, Tab5Settings::maxDelaySeconds, true),
+            new Tab5NumberElement("Demo Sound", &Tab5Settings::demoSoundLevel, tab5tris::maximumSettingLevel),
+            new Tab5SwitchElement("Screen Rotation", &Tab5Settings::rotateDisplay, "0 deg", "180 deg"),
+            new Tab5SwitchElement("USB (Next Boot)", &Tab5Settings::usbCompatibility, "High Speed", "Compatibility"),
+            new Tab5SwitchElement("FPS Display", &Tab5Settings::showFps),
+            new Tab5SwitchElement("Battery Charging", &Tab5Settings::chargeEnabled),
+            new Tab5SwitchElement("Skip High Score Name", &Tab5Settings::skipHighScoreName),
+            new Tab5ControllerStatus(false),
+            new Tab5ButtonTestElement(),
+            new Tab5ControllerStatus(true),
+        };
     }
 
     std::function<Scene*()> previousScene() override { return [] { return new SettingsScene(); }; }

@@ -3,6 +3,7 @@
 
 #include "liba_pc.h"
 #include "audio_files.h"
+#include "../tab5_settings.hpp"
 #include <map>
 #define PLATFORM 7
 
@@ -48,6 +49,9 @@ bool tab5DotFont();
 void tab5SetDotFont(bool enabled);
 const u8* tab5FontTiles();
 void tab5SavePreferences();
+const tab5tris::Tab5Settings& tab5Settings();
+bool tab5ApplySettings(const tab5tris::Tab5Settings& settings);
+void tab5ButtonTest();
 
 int tab5GamepadRate();
 int tab5GamepadBattery();

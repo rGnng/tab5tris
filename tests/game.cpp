@@ -56,6 +56,8 @@ uint16_t lastRumble;
 uint32_t keys, previousKeys;
 int brightness = 60, volume = 70;
 bool dotFont = true;
+tab5tris::Tab5Settings deviceSettings;
+int buttonTestRuns;
 std::array<uint32_t, tab5hd::width * tab5hd::height> pixels;
 
 struct MenuAdjustment {
@@ -182,7 +184,15 @@ uint32_t scriptedKeys()
     if (auto* menu = dynamic_cast<Tab5OptionsScene*>(scene)) {
         if (menu->selection == 0) return brightness == 60 ? KEY_RIGHT : KEY_DOWN;
         if (menu->selection == 1) return volume == 70 ? KEY_RIGHT : KEY_DOWN;
-        if (dotFont) return KEY_RIGHT;
+        if (menu->selection == 2) return dotFont ? KEY_RIGHT : KEY_DOWN;
+        if (menu->selection == 3) return deviceSettings.demoDelaySeconds == 10 ? KEY_RIGHT : KEY_DOWN;
+        if (menu->selection == 4) return deviceSettings.demoSoundLevel == 0 ? KEY_RIGHT : KEY_DOWN;
+        if (menu->selection == 5) return deviceSettings.rotateDisplay ? KEY_LEFT : KEY_DOWN;
+        if (menu->selection == 6) return deviceSettings.usbCompatibility ? KEY_LEFT : KEY_DOWN;
+        if (menu->selection == 7) return deviceSettings.showFps ? KEY_DOWN : KEY_CONFIRM;
+        if (menu->selection == 8) return deviceSettings.chargeEnabled ? KEY_LEFT : KEY_DOWN;
+        if (menu->selection == 9) return deviceSettings.skipHighScoreName ? KEY_DOWN : KEY_RIGHT;
+        if (!buttonTestRuns) return KEY_CONFIRM;
         leavingOptions = true;
         return KEY_B;
     }
@@ -481,19 +491,31 @@ void checkFrame()
     }
     if (test == "options") {
         if (const auto* options = dynamic_cast<Tab5OptionsScene*>(scene)) {
-            auto item = options->elementList.begin();
-            for (int i = 0; i < 3; ++i) ++item;
-            expect((*item)->getLabel() == "Controller report rate" && (*item)->getCurrentOption() == "125 Hz",
+            const auto value = [&](std::string_view label) {
+                for (auto* item : options->elementList)
+                    if (item->getLabel() == label) return item->getCurrentOption();
+                return std::string{};
+            };
+            expect(value("Controller report rate") == "125 Hz",
                    "Settings labels the controller report rate");
-            ++item;
-            expect((*item)->getLabel() == "Controller battery" && (*item)->getCurrentOption() == "75%",
+            expect(value("Controller battery") == "75%",
                    "Settings labels and shows controller battery");
+            if (buttonTestRuns) {
+                expect(value("Demo Mode") == "11 s" && value("Demo Sound") == "1",
+                       "Settings displays demo delay and sound level");
+                expect(value("Screen Rotation") == "0 deg" && value("USB (Next Boot)") == "High Speed",
+                       "Settings displays rotation and next-boot USB selection");
+                expect(value("FPS Display") == "On" && value("Battery Charging") == "Off" &&
+                           value("Skip High Score Name") == "On",
+                       "Settings displays the updated switches");
+            }
         }
         if (const auto* menu = dynamic_cast<MainMenuScene*>(scene); leavingOptions && menu) {
             expect(brightness == 67 && volume == 78 && !dotFont, "Settings uses the main menu's level mapping");
             expect(menu->optionLabel("Brightness") == "Brightness <6>" && menu->optionLabel("Volume") == "Volume <7>",
                    "main menu reflects changes in Settings");
             expect(savedPreferences > 0, "settings requested persistence on exit");
+            expect(buttonTestRuns == 1, "Button Test is reachable from the options menu");
             passed = true;
         }
         return;
@@ -569,6 +591,9 @@ bool tab5DotFont() { return dotFont; }
 const u8* tab5FontTiles() { return dotFont ? tab5_dot_font_bin : font1tiles_bin; }
 void tab5SetDotFont(bool enabled) { dotFont = enabled; loadTiles(2, 1, tab5FontTiles(), font1tiles_bin_size / 32); }
 void tab5SavePreferences() { ++savedPreferences; }
+const tab5tris::Tab5Settings& tab5Settings() { return deviceSettings; }
+bool tab5ApplySettings(const tab5tris::Tab5Settings& settings) { deviceSettings = settings; return true; }
+void tab5ButtonTest() { ++buttonTestRuns; }
 int tab5DemoDelayFrames() { return test == "attract" ? 600 : 0; }
 int tab5DemoSoundLevel() { return 0; }
 bool tab5SkipHighScoreName() { return skipHighScoreName; }

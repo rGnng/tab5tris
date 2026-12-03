@@ -10,10 +10,6 @@ These 1280×720 captures use the Tab5 render paths with sample status readings a
 | --- | --- |
 | ![Apotris main menu with dot-matrix status indicators](docs/screenshots/apotris-menu.png) | ![Attract mode with an active piece, hold slot, and next queue](docs/screenshots/attract-mode.png) |
 
-| Power-on self-test | Soft DIP |
-| --- | --- |
-| ![Power-on self-test with DSI and USB diagnostics](docs/screenshots/power-on-self-test.png) | ![Soft DIP settings with demo, rotation, USB, FPS, and charging options](docs/screenshots/soft-dip.png) |
-
 ## Display performance
 
 **57.24 Hz at 1280×720 with zero missed scans across 105,903 refresh intervals.** The Tab5 ran Apotris attract mode for 30 minutes and 50 seconds. The slowest frame took 13.62 ms against the panel's 17.47 ms frame budget.
@@ -32,7 +28,7 @@ The LCD scans out at 1280×720 in every mode. In **Fast**, Tilengine composes a 
 
 The zone flash was the main source of missed deadlines. The Tab5 renderer now stores one sample per mosaic block, skips transparent runs, and draws the 1×1 step directly into the scanline. A 2,300-frame replay matched the original RGB565 output pixel for pixel.
 
-To reproduce the benchmark, select **Tab5tris → Render resolution → Fast** and **Enable FPS overlay by default and profile raster stages** in `idf.py menuconfig`. Install the build, keep demo mode and **FPS Display** enabled in Soft DIP, and start the serial monitor before launching Apotris. Replace the example port with your Tab5's USB-C serial device.
+To reproduce the benchmark, select **Tab5tris → Render resolution → Fast** and **Enable FPS overlay by default and profile raster stages** in `idf.py menuconfig`. Install the build, keep demo mode and **FPS Display** enabled in **Settings → Tab5**, and start the serial monitor before launching Apotris. Replace the example port with your Tab5's USB-C serial device.
 
 ```sh
 idf.py -p /dev/cu.usbmodemXXXX monitor --no-reset | tee tab5-frames.log
@@ -48,21 +44,16 @@ The Tab5 build preserves Apotris's artwork. **Settings → Tab5** controls panel
 
 Under **Tab5tris → Render resolution** in `idf.py menuconfig`, Balanced uses a 640×360 scene with 2× expansion and Native composes a 1280×720 scene with 32×32 tiles.
 
-The power-on self-test displays DSI refresh, frame pacing, and USB status before opening the Apotris main menu. Startup measurements are also available in the USB-C serial log. Quit is currently inactive.
-
-Tap **Soft DIP**, press **X** on the keyboard, or press **Select** on the gamepad to open the startup settings. Use the arrow keys or D-pad to navigate and Enter or the gamepad's confirm button to select. **Save and Continue** saves the settings on the Tab5.
-
-Self-test and Soft DIP buttons highlight while pressed and activate on release. Hold **−** or **+** to repeat an adjustment. The click, confirm, and back tones follow the Tab5 volume setting. [MPD Tab5 feedback cues](https://github.com/rGnng/mpdtab5/blob/cb70a7d1bbf4959a3517ad19098a34c19047c6bb/firmware/main/feedback.c)
+The game opens directly to the main menu. Open **Settings → Tab5** to change device settings. Use Left and Right to adjust the selected value and hold either direction to repeat numerical adjustments. Settings save to the Tab5 when you leave the page. Quit is currently inactive.
 
 - **Demo Mode** controls how long the main menu can sit idle before attract mode starts. The default is 10 seconds. Turn it off to keep the menu active.
 - **Demo Sound** sets the attract-mode sound level from 0 to 9. Level 0 mutes the demo and is the default.
 - **Screen Rotation** selects 0° or 180°. The default of 180° places the ¼-inch mounting thread at the bottom.
 - **USB Mode** selects full/low-speed compatibility or high speed on the next boot.
 - **FPS Display** toggles the overlay with presented game FPS and panel refresh.
-- **Auto Skip Self-Test** advances automatically after the test. With it off, tap Continue or press any key or button other than X on the keyboard or Select on the gamepad.
-- **Battery Charging** enables the Tab5 charger in 500 mA mode. Charging is on by default, and **Save and Continue** applies the setting.
+- **Battery Charging** enables the Tab5 charger in 500 mA mode. Changes apply immediately. Charging is on by default.
 - **Skip High Score Name** records scores without asking for a name and hides names on scoreboards. It’s off by default.
-- **Button Test** displays live keyboard and gamepad inputs. Tap Back or hold Esc or Start for one second, then release to return.
+- **Button Test** displays live keyboard and gamepad inputs with audible feedback. Tap Back or hold Esc or Start for one second, then release to return.
 
 The main menu shows an estimated percentage and a dot-matrix charging icon when a Tab5 battery is installed. During play the battery indicator appears at 20% or below. The estimate uses pack voltage, and the charging icon reflects measured current into the pack. [M5Stack Tab5 hardware](https://docs.m5stack.com/en/core/Tab5) · [mpdtab5 battery control and monitoring](https://github.com/rGnng/mpdtab5/blob/cb70a7d1bbf4959a3517ad19098a34c19047c6bb/firmware/README.md)
 
@@ -84,7 +75,7 @@ The Tab5 build includes the upstream offline modes. Network multiplayer and desk
 
 ## Testing
 
-Run the host suite to exercise every offline mode, menus, gameplay rules, RGB565 rendering, HID reports, Soft DIP, and battery logic. The serial audit checks real Tab5 logs for timing failures, resets, and missed scans. [Test commands and hardware coverage](docs/testing.md)
+Run the host suite to exercise every offline mode, menus, gameplay rules, RGB565 rendering, HID reports, Tab5 settings, Button Test, and battery logic. The serial audit checks real Tab5 logs for timing failures, resets, and missed scans. [Test commands and hardware coverage](docs/testing.md)
 
 ## Sources and license
 

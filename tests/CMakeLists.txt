@@ -49,7 +49,7 @@ foreach(screen IN ITEMS Stats "Skin Editor" "Color Editor" Credits Tab5 Graphics
 endforeach()
 add_test(NAME scanout_audit COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/test_scanout.py")
 
-foreach(module IN ITEMS battery soft_dip)
+foreach(module IN ITEMS battery button_test tab5_settings)
     add_executable("${module}_tests" "${module}.cpp" "${firmware}/${module}.cpp")
     target_include_directories("${module}_tests" PRIVATE "${firmware}" fakes)
     target_compile_features("${module}_tests" PRIVATE cxx_std_17)

@@ -21,7 +21,8 @@ ctest --test-dir build/host-tests --output-on-failure
 | Rendering and attract mode | Check reference RGB565 pixels for the main menu, attract mode, and Zone flashes. Verify direct menu startup, demo-off behavior, and the return from attract mode. |
 | Keyboard and controller | Decode keyboard and controller reports, hats, extra buttons, battery telemetry, and malformed reports. Check Switch-compatible and XInput rumble packets and the playback and stop of an Apotris test pattern. |
 | Compact text | Check the designed small glyphs in Dot Matrix mode, clipping at the text-area edges, and clearing the last row. |
-| Soft DIP | Drive the actual menu against test storage. Check release-to-activate, touch drag cancellation, repeated adjustments, touch in both orientations, keyboard and gamepad input, Button Test, and saved settings. |
+| Tab5 settings | Navigate the actual options page, adjust the device settings, and verify the values and save request when leaving. Load legacy NVS values, round-trip settings, and retry a failed commit. |
+| Button Test | Check keyboard and gamepad input, hold Esc and release, and tap Back in both rotations. Verify that dragging outside Back cancels the tap. |
 | High scores | Save score-based, timed, graded, and Death rankings without names. Check that the scoreboard hides names while preserving scores and shows existing names when the switch is off. |
 | Tablet battery | Feed the actual monitor emulated INA226 reads for absent, charging, idle, discharging, and stale ADC states. Check qualification and percentage. |
 
@@ -51,7 +52,7 @@ Start with the Tab5 on the Mac mini and a programmable USB peripheral that can p
 | Fixture | Automated acceptance |
 | --- | --- |
 | USB peripheral and switch | Boot with and without a device, exercise both USB modes, submit reports at known intervals, and disconnect during play. Verify report rate, battery updates, and release of held controls. |
-| Fixed camera and touch actuator | Drive startup navigation, Button Test, menu changes, and both rotations. Compare screen regions for layout, overlays, gameplay, and charger state. |
+| Fixed camera and touch actuator | Verify direct startup into the main menu, Button Test, menu changes, and both rotations. Compare screen regions for layout, overlays, gameplay, and charger state. |
 | Optical sensor and input trigger | Timestamp the input edge and display response on the same clock. Repeat across the panel refresh cycle to measure button-to-photon latency and check for displayed repeats. |
 | Audio capture and jack actuator | Compare input-triggered sound timing, volume, and demo attenuation. Confirm speaker output stops when the jack is inserted and comes back on removal. |
 | Battery simulator and microSD fixture | Exercise pack absence, stable charge and discharge current, and power transitions. Verify saves survive a reboot and recover from interrupted writes. |
