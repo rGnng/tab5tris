@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "battery.hpp"
+#include "board_power.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -14,6 +15,11 @@
 namespace tab5tris {
 namespace {
 constexpr uint32_t unavailable = 0xff;
+constexpr int minimumPackMv = 5500;
+constexpr int maximumPackMv = 9000;
+constexpr int chargerSettleMs = 3000;
+constexpr int recheckPresentSeconds = 30;
+constexpr int recheckAbsentSeconds = 10;
 std::atomic<uint32_t> snapshot{unavailable};
 
 esp_err_t readRegister(i2c_master_dev_handle_t meter, uint8_t reg, uint16_t& value)
@@ -24,9 +30,20 @@ esp_err_t readRegister(i2c_master_dev_handle_t meter, uint8_t reg, uint16_t& val
     return result;
 }
 
+int readVoltage(i2c_master_dev_handle_t meter)
+{
+    uint16_t mode, voltage;
+    if (!meter || readRegister(meter, 0, mode) != ESP_OK || (mode & 7) != 7 ||
+        readRegister(meter, 2, voltage) != ESP_OK) return -1;
+    return voltage * 5 / 4;
+}
+
 void monitorBattery(void*)
 {
     i2c_master_dev_handle_t meter = nullptr;
+    int probeIn = 0;
+    bool present = false;
+    bool known = false;
     int consecutive = 0;
     auto previous = BatteryState::Idle;
     auto stable = previous;
@@ -40,15 +57,44 @@ void monitorBattery(void*)
             config.scl_speed_hz = 100'000;
             if (bus) i2c_master_bus_add_device(bus, &config, &meter);
         }
-        uint16_t mode = 0, voltage = 0, shunt = 0;
-        const bool valid = meter && readRegister(meter, 0, mode) == ESP_OK && (mode & 7) == 7 &&
-                           readRegister(meter, 2, voltage) == ESP_OK &&
-                           readRegister(meter, 1, shunt) == ESP_OK;
-        const int millivolts = voltage * 5 / 4;
-        if (!valid || millivolts < 5000 || millivolts > 9000) {
+        if (probeIn == 0) {
+            // With the pack removed, the charger can still drive the connector to pack voltage.
+            int probeMv = -1;
+            if (meter && setBatteryProbeActive(true) == ESP_OK) {
+                vTaskDelay(pdMS_TO_TICKS(chargerSettleMs));
+                probeMv = readVoltage(meter);
+            }
+            const auto restored = setBatteryProbeActive(false);
+            const bool found = probeMv >= minimumPackMv && probeMv <= maximumPackMv;
+            if (probeMv >= 0 && (!known || found != present)) {
+                ESP_LOGI("tab5_battery", "Pack %s, %d mV with charger paused", found ? "detected" : "absent", probeMv);
+                known = true;
+            }
+            present = found;
+            if (!present) {
+                snapshot.store(unavailable, std::memory_order_relaxed);
+                qualified = false;
+                consecutive = 0;
+            }
+            probeIn = restored != ESP_OK ? 1 : present ? recheckPresentSeconds : recheckAbsentSeconds;
+            if (restored != ESP_OK) ESP_LOGW("tab5_battery", "Could not restore charger after probe");
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            continue;
+        }
+        --probeIn;
+        if (!present) {
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            continue;
+        }
+
+        uint16_t shunt = 0;
+        const int millivolts = readVoltage(meter);
+        if (millivolts < 0 || millivolts > maximumPackMv || readRegister(meter, 1, shunt) != ESP_OK) {
             snapshot.store(unavailable, std::memory_order_relaxed);
             qualified = false;
             consecutive = 0;
+        } else if (millivolts < minimumPackMv) {
+            probeIn = 0;
         } else {
             // Negative shunt current flows into the pack. Ignore current
             // around zero and qualify transitions across successive reads.

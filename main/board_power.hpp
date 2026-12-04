@@ -7,5 +7,6 @@ namespace tab5tris {
 
 esp_err_t setUsbAPower(bool enabled);
 esp_err_t setBatteryCharging(bool enabled);
+esp_err_t setBatteryProbeActive(bool active);
 
 }
