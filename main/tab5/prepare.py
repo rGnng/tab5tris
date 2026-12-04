@@ -609,6 +609,18 @@ write("text.cpp", text)
 entry = (upstream / "source/main.cpp").read_text()
 entry = replace_once(entry, "int main(int argc, char* argv[]) {", "int apotrisMain() {")
 entry = replace_once(entry, "new TitleScene()", "new MainMenuScene()")
+entry = replace_once(entry,
+    '    std::string result = place == -1 ? "         " : savefile->latestName;',
+    """    // The editor uses a cursor from 0 to 7. Older saves can contain a shorter name.
+    constexpr size_t nameSlots = sizeof(savefile->latestName) - 1;
+    std::string result(place == -1 ? nameSlots + 1 : nameSlots, ' ');
+    if (place != -1) {
+        for (size_t i = 0; i < nameSlots && savefile->latestName[i] != '\\0'; ++i) {
+            const unsigned char letter = savefile->latestName[i];
+            if (letter >= ' ' && letter <= '~')
+                result[i] = letter;
+        }
+    }""")
 entry = replace_once(entry, "#elif defined(SWITCH) || defined(MM) || defined(PORTMASTER)",
                      "#elif defined(SWITCH) || defined(MM) || defined(PORTMASTER) || defined(TAB5)")
 entry = entry.replace("loadTiles(2, 1, font1tiles_bin, font1tiles_bin_size / 32);",

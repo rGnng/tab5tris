@@ -32,8 +32,11 @@ int onRecord();
 
 namespace {
 std::string_view test, target;
+std::string_view sprintNameCase;
 int frame;
 int firstGameFrame = -1;
+bool sprintFinishPrepared;
+SaveEntry savedSprintRecord{};
 int reachedMenu = -1;
 int creditLinkY;
 int scoreBoardFrame = -1;
@@ -206,6 +209,10 @@ uint32_t scriptedKeys()
         return KEY_CONFIRM;
     }
     if (!dynamic_cast<GameScene*>(scene) || game->inGameTimer < 12) return 0;
+    if (test == "sprint_finish") {
+        if (!game->won) return sprintFinishPrepared ? KEY_UP : 0;
+        return skipHighScoreName ? 0 : KEY_CONFIRM;
+    }
     if (test == "pause") {
         if (!requestedPause) {
             requestedPause = true;
@@ -626,8 +633,41 @@ void checkFrame()
         }
         return;
     }
-    if (!dynamic_cast<GameScene*>(scene)) return;
+    const auto* gameScene = dynamic_cast<GameScene*>(scene);
+    if (!gameScene) return;
     if (firstGameFrame < 0) firstGameFrame = frame;
+    if (test == "sprint_finish") {
+        if (!sprintFinishPrepared && game->inGameTimer > 170 && !game->clearLock && !game->entryDelay) {
+            expect(game->gameMode == BlockEngine::SPRINT && game->goal == 40,
+                   "started the 40-line Sprint from the menu");
+            game->linesCleared = game->goal - 1;
+            game->queue.push_front(BlockEngine::PIECE_I);
+            game->next();
+
+            const int bottom = game->lengthY - 1;
+            for (int x = 0; x < game->lengthX; ++x) {
+                if (x >= game->pawn.x && x < game->pawn.x + 4) continue;
+                game->board[bottom][x] = 1;
+                game->bitboard[bottom] |= 1 << x;
+                game->columnHeights[x] = 1;
+            }
+            game->stackHeight = bottom;
+            game->pawn.lowest = game->lowest();
+            if (sprintNameCase == "empty") savefile->latestName[0] = '\0';
+            sprintFinishPrepared = true;
+        }
+        if (sprintFinishPrepared && gameScene->wordSprites[2].text == "Again") {
+            expect(game->won && game->linesCleared == game->goal,
+                   "hard drop clears the last line and wins Sprint");
+            expect(savedSprintRecord.value > 0 && savedSprintRecord.value == gameSeconds,
+                   "the results screen follows a saved Sprint time");
+            const std::string_view expectedName = skipHighScoreName ? "" : "        ";
+            expect(std::string_view(savedSprintRecord.name) == expectedName,
+                   "the saved name matches the name-entry setting");
+            passed = true;
+        }
+        return;
+    }
     if (test == "pause") {
         if (requestedPause && paused && pauseFrame < 0) {
             pauseFrame = frame;
@@ -725,7 +765,12 @@ void loadSavefile()
     savefile->customSkins[0].board.data[0] = 0x12121212;
     savefile->customPalettes[0][0][0] = 0x001f;
 }
-void saveSavefile() { ++progressSaves; }
+void saveSavefile()
+{
+    ++progressSaves;
+    if (test == "sprint_finish" && sprintFinishPrepared)
+        savedSprintRecord = savefile->boards.sprint[mode].entries[0];
+}
 std::string getSavefilePath() { return {}; }
 
 esp_err_t nvs_open(const char* ns, int mode, nvs_handle_t* handle)
@@ -784,7 +829,11 @@ int main(int argc, char** argv)
 {
     if (argc < 2) return 2;
     test = argv[1];
-    if (argc == 3) target = argv[2];
+    if (argc >= 3) target = argv[2];
+    if (test == "sprint_finish" && argc == 4) {
+        sprintNameCase = argv[3];
+        skipHighScoreName = sprintNameCase == "skip";
+    }
     if (test == "rules") {
         rules();
         return 0;
